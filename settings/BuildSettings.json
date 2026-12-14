@@ -1,4 +1,25 @@
 {
-  "name": "LayaProject1",
-  "startupScene": "res://9b931ecf-fde9-44dd-acf3-15f8dc807965"
+    "name": "RugWash",
+    "startupScene": "res://9b931ecf-fde9-44dd-acf3-15f8dc807965",
+    "alwaysIncluded": [
+        "res://6af0db2d-73fc-4f40-90ed-7d920c2a2698",
+        "res://309f5349-8ade-4558-874b-3420af29ebee",
+        "res://c8971ed2-bb1a-49dc-83ed-618bb2969a03",
+        "res://e7077ec5-b18f-4a6e-9c7e-f267f5b85205",
+        "res://42bca22a-1c5f-4d08-b3b1-24d40ab232f8",
+        "res://2c50d83d-081b-4d32-8523-89bdd060d084",
+        "res://b56e0813-8b54-42c5-8aba-935336b201df",
+        "res://d588d5db-ae96-4b17-9f0b-62617bbb86eb",
+        "res://4056fe6f-6326-4e40-8283-55e4ae3556da",
+        "res://f4d89861-ea89-4409-8621-9ca1cb11f21f",
+        "res://f0d01b1d-a7af-4a61-8606-78ec64d277c1",
+        "res://8637b536-728a-416d-b916-12685a00c56a",
+        "res://bf63f147-5601-47dc-aeea-6c16b5db6c6e",
+        "res://9a808086-e1a5-42d8-bff6-78d9350dfac9",
+        "res://eb095b8b-64e5-4869-a8eb-8338c011abde",
+        "res://42928d16-ee39-465a-9e33-b86130fb324a",
+        "res://65185dfd-237c-4217-9a1f-ff758b8a05df",
+        "res://fdca8631-ece8-4496-b6e1-63efe93a70e8"
+    ],
+    "keepTextureSourceFile": true
 }
