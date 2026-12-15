@@ -10,7 +10,7 @@ export function dayNumber(now = new Date()) {
 }
 
 export function readProfile(storage) {
-  const profile = { records: {}, boosts: 2, muted: false, day: -1, gift: -1 };
+  const profile = { records: {}, boosts: 2, muted: false, vibration: true, day: -1, gift: -1 };
   try {
     const saved = JSON.parse(storage.getItem(KEY));
     if (!saved) {
@@ -27,6 +27,7 @@ export function readProfile(storage) {
       }
     }
     profile.muted = saved.muted === true;
+    profile.vibration = saved.vibration !== false;
     if (Number.isSafeInteger(saved.boosts) && saved.boosts >= 0) profile.boosts = saved.boosts;
     if (Number.isSafeInteger(saved.day) && Number.isInteger(saved.gift) && GIFTS[saved.gift]) {
       profile.day = saved.day;

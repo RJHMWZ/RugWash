@@ -18,7 +18,7 @@ export const markup = `
         <button id="settings" class="side-icon" aria-label="Settings">${gear}</button>
         <button id="daily" class="side-icon" aria-label="Daily gift">${gift}</button>
         <div class="hero-rug" aria-hidden="true">
-          <img id="hero-clean" alt=""><img id="hero-dirty" alt="">
+          <img id="hero-clean" alt=""><canvas id="hero-dirty" width="512" height="512"></canvas>
           <div class="suds" id="suds"></div>
           <div class="scrubber"><img id="brush" alt=""></div>
           <i>✦</i><i>✦</i><i>✦</i>
@@ -75,42 +75,8 @@ export const markup = `
   </div>
 
   <div class="modal-backdrop" id="pause-modal" hidden>
-    <section class="modal-card" role="dialog" aria-modal="true" aria-label="Paused">
-      <div class="dialog-head"><h2 id="level-label"></h2>
-        <button class="icon-btn" id="btn-sound" type="button" aria-label="Toggle sound" aria-pressed="true" title="Sound On">
-            <svg id="icon-sound-on" viewBox="0 0 24 24" width="19" height="19"><path d="M4 9.5h4.2L13.5 5v14l-5.3-4.5H4z" fill="currentColor"/><path d="M16.5 8.8a4.8 4.8 0 0 1 0 6.4M19 6.3a8.2 8.2 0 0 1 0 11.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-            <svg id="icon-sound-off" viewBox="0 0 24 24" width="19" height="19" hidden><path d="M4 9.5h4.2L13.5 5v14l-5.3-4.5H4z" fill="currentColor"/><path d="M16.5 9l5 6m0-6-5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-          </button>
-</div>
-      <b id="step-count"></b>
-      <p class="modal-sub" id="mission"></p>
-      <div class="tips">
-        <b id="star-goal"></b>
-        <div class="tool-guide">
-          <div role="img" aria-label="Hint shows where to place foam">${hintIcon}
-            <svg viewBox="0 0 48 36">
-              <path d="M15 3h29v10H15z" fill="none" stroke="#16777f" stroke-dasharray="3 2"/>
-              <path class="demo-hint" d="M15 3h29v10H15z"/>
-            </svg>
-          </div>
-          <div role="img" aria-label="Rotate foam clockwise">${rotateIcon}
-            <svg viewBox="0 0 48 36"><path class="demo-turn" d="M10 4h10v18h18v10H10Z"/></svg>
-          </div>
-          <div role="img" aria-label="Replace the foam in the tray">${refreshIcon}
-            <svg viewBox="0 0 48 36">
-              <path class="demo-old" d="M10 4h10v18h18v10H10Z"/>
-              <path class="demo-new" d="M11 5h26v26H11zM11 18h26M24 5v26"/>
-            </svg>
-          </div>
-          <div role="img" aria-label="Tap a tile to wash its row and column">${bolt}
-            <svg viewBox="0 0 48 36">
-              <rect x="9" y="3" width="30" height="30" rx="4" fill="#fff"/>
-              <path class="demo-cross" fill="#ffd458" stroke="none" d="M19 3h10v10h10v10H29v10H19V23H9V13h10Z"/>
-              <path d="M19 3v30M29 3v30M9 13h30M9 23h30" stroke-width="1"/>
-            </svg>
-          </div>
-        </div>
-      </div>
+    <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="pause-title">
+      <div class="dialog-head"><h2 id="pause-title">Pause</h2></div>
       <div class="modal-actions">
         <button class="primary-btn" id="resume">Resume</button>
         <button class="secondary-btn" id="btn-restart">Restart</button>
@@ -121,15 +87,22 @@ export const markup = `
   <div class="modal-backdrop" id="settings-modal" hidden>
     <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
       <div class="dialog-head"><h2 id="settings-title">Settings</h2><button class="icon-btn" id="settings-close" aria-label="Close">✕</button></div>
-      <button id="home-sound" aria-label="Sound"><span id="sound-icon"></span>Sound<span id="sound-state"></span></button>
+      <button class="setting-row" id="home-sound" aria-label="Sound"><span id="sound-icon" aria-hidden="true">
+          <svg id="icon-sound-on" viewBox="0 0 24 24" width="19" height="19"><path d="M4 9.5h4.2L13.5 5v14l-5.3-4.5H4z" fill="currentColor"/><path d="M16.5 8.8a4.8 4.8 0 0 1 0 6.4M19 6.3a8.2 8.2 0 0 1 0 11.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          <svg id="icon-sound-off" viewBox="0 0 24 24" width="19" height="19" hidden><path d="M4 9.5h4.2L13.5 5v14l-5.3-4.5H4z" fill="currentColor"/><path d="M16.5 9l5 6m0-6-5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </span>Sound<span class="setting-state" id="sound-state"></span></button>
+      <button class="setting-row" id="vibration" aria-label="Vibration">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+          <rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2M4 8v8M1 10v4M20 8v8M23 10v4"/>
+        </svg>
+        Vibration<span class="setting-state" id="vibration-state"></span>
+      </button>
     </section>
   </div>
   <div class="modal-backdrop" id="gift-modal" hidden>
     <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="gift-title">
-      <div class="dialog-head"><h2 id="gift-title">Daily gift</h2><button class="icon-btn" id="gift-close" aria-label="Close">✕</button></div>
-
+      <div class="dialog-head"><h2 id="gift-title">Daily gift</h2></div>
       <div id="calendar"></div>
-      <p id="gift-msg" aria-live="polite"></p>
       <button class="primary-btn" id="claim"></button>
     </section>
   </div>
@@ -145,10 +118,8 @@ export const markup = `
 
   <div class="modal-backdrop" id="complete-modal" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-heading">
+      <div class="dialog-head"><h2 id="modal-heading">Good as new!</h2></div>
       <div class="modal-badge" id="result-stars"></div>
-      <h2 id="modal-heading">Good as new!</h2>
-      <p id="result-goals"></p>
-      <p class="modal-sub" id="modal-sub"></p>
 
       <div class="ba-slider" id="ba-slider" style="--split:42%;">
         <img class="ba-img-after" id="img-after" alt="Clean rug after washing">
@@ -323,7 +294,8 @@ export const styles = `
   inset: 0;
   background: rgba(0, 0, 0, .52);
   --gap: calc(16px * var(--dialog-scale, 1));
-  backdrop-filter: blur(calc(3px * var(--dialog-scale, 1)));
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -368,12 +340,6 @@ export const styles = `
   font-size: 23px;
   font-weight: 800;
   color: var(--ink);
-}
-
-.modal-sub {
-  margin: 4px 0 14px;
-  font-size: 14px;
-  color: var(--ink-soft);
 }
 
 .ba-slider {
@@ -527,12 +493,15 @@ export const styles = `
 }
 
 .dialog-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 16px;
+  position:relative;
+  display:grid;
+  place-items:center;
+  min-height:36px;
+  margin-bottom:14px;
+  text-align:center;
 }
+.dialog-head .icon-btn { position:absolute; right:0; }
+.modal-backdrop[data-closing] .modal-card { pointer-events:none; }
 .rug-card-list {
   display:grid;
   grid-template-columns:repeat(4,minmax(0,1fr));
@@ -605,13 +574,14 @@ export const styles = `
 .tool-row,.tool-row button {
   display:flex; align-items:center; justify-content:center; gap:8px;
 }
-#home-sound {
+.setting-row {
   display:flex; align-items:center; gap:10px; width:100%; padding:12px;
   border:0; border-radius:16px; font-weight:800; font-size:18px; background:#e9f6f5; color:var(--ink);
 }
-#sound-icon svg { display:block; width:26px; height:26px; }
-#sound-state { margin-left:auto; padding:5px 14px; border-radius:24px; background:#647785; color:white; }
-#home-sound[aria-pressed=true] #sound-state { background:#087786; }
+.setting-row + .setting-row { margin-top:10px; }
+.setting-row svg { display:block; width:26px; height:26px; }
+.setting-state { margin-left:auto; padding:5px 14px; border-radius:24px; background:#647785; color:white; }
+.setting-row[aria-pressed=true] .setting-state { background:#087786; }
 .side-icon {
   position:absolute; top:66%; translate:0 -50%; z-index:2;
   width:max(44px,13%); aspect-ratio:1; padding:0; border:0; background:transparent; font-size:inherit;
@@ -640,8 +610,8 @@ export const styles = `
   background:repeating-linear-gradient(90deg,#fff1db 0 3px,#bd996c 4px,transparent 5px 6px);
 }
 .hero-rug:before { top:auto; bottom:100%; }
-.hero-rug img { position:absolute; width:100%; height:100%; object-fit:cover; }
-#hero-clean { filter:saturate(1.5) brightness(1.08); }
+.hero-rug img, #hero-dirty { position:absolute; width:100%; height:100%; object-fit:cover; }
+#hero-clean { filter:saturate(1.25) brightness(1.09); }
 #hero-dirty { clip-path:polygon(72% 0,100% 0,100% 100%,42% 100%); }
 .suds { position:absolute; inset:0; overflow:hidden; }
 .suds img { filter:brightness(1.12) drop-shadow(1px 3px 2px #00344942); }
@@ -693,44 +663,13 @@ export const styles = `
 #calendar .today { outline:3px solid #1cb4c1; background:#e2ffff; }
 #calendar .claimed { color:#246e67; background:#c5ede4; }
 #calendar .claimed b:after { content:"✓"; margin-left:4px; }
+#calendar { margin-bottom:16px; }
 #claim { width:100%; }
-#gift-msg,.tips { font-size:14px; line-height:1.5; }
-.tips { text-align:left; margin-bottom:16px; }
-.tool-guide { display:flex; justify-content:space-around; gap:6px; margin-top:10px; }
-.tool-guide div { flex:1; display:grid; justify-items:center; gap:5px; padding:6px 0; border-radius:12px; background:#e6f2ef; }
-.tool-guide svg:first-child { width:24px; }
-.tool-guide svg:last-child { width:44px; fill:#94e4ed; stroke:#227584; stroke-width:2; stroke-linejoin:round; }
-.demo-old { opacity:0; }
-@media (prefers-reduced-motion:no-preference) {
-  .tool-guide svg:last-child > * { transform-origin:center; animation-duration:2.8s; animation-timing-function:ease-in-out; animation-iteration-count:infinite; }
-  .tool-guide .demo-hint { animation-name:showPlacement; }
-  .tool-guide .demo-turn { animation-name:turnFoam; }
-  .tool-guide .demo-old { animation-name:swapFoam; animation-direction:reverse; }
-  .tool-guide .demo-new { animation-name:swapFoam; }
-  .tool-guide .demo-cross { animation-name:showCross; }
-}
-@keyframes showPlacement { 0%,15% { transform:translate(-11px,20px); } 60%,90% { transform:none; } 100% { opacity:0; } }
-@keyframes turnFoam { 0%,15% { transform:none; } 60%,90% { transform:rotate(90deg); } 100% { opacity:0; transform:rotate(90deg); } }
-@keyframes swapFoam { 0%,40% { opacity:0; transform:translateY(7px) scale(.6); } 60%,100% { opacity:1; transform:none; } }
-@keyframes showCross { 0%,25% { transform:scale(.32); } 53%,100% { transform:none; } }
-
-#pause-modal .modal-sub { margin-bottom:8px; }
-#pause-modal .modal-actions { margin-top:4px; }
 @media (max-height:430px) {
-  .dialog-head { margin-bottom:6px; }
-  .tips { margin-bottom:6px; }
-  .tool-guide { margin-top:4px; }
-  .tool-guide div { display:flex; justify-content:center; gap:2px; padding:3px 0; }
-  .tool-guide svg:last-child { width:34px; }
+  .dialog-head { margin-bottom:8px; }
 }
-.tips b { display:block; color:#177d88; text-align:center; }
-
-#pause-modal #step-count { font-size:18px; }
-#result-goals:empty { display:none; }
-#result-goals { margin:4px 0; font-size:14px; font-weight:700; }
 #home:not([hidden]) ~ header, #home:not([hidden]) ~ main, #home:not([hidden]) ~ footer { visibility:hidden; }
 #result-stars { background:#fff0bd; color:#f2a424; font-size:24px; letter-spacing:5px; padding:2px 12px 4px 17px; }
-#step-count { margin-left:auto; font-weight:700; font-size:14px; }
 .tool-row { flex-shrink:0; padding:8px 10px 12px; border-top:1px solid #dfcfb6; background:#fcf7ee; }
 .tool-row button {
   font-size:15px; font-weight:800; border-radius:18px; background:white; color:#176577;
@@ -754,13 +693,12 @@ export const styles = `
   .ba-slider { max-width:min(268px, 30vh); margin-bottom:8px; }
   .modal-stats { gap:6px; margin-bottom:10px; }
   .stat-chip { padding:5px 2px; }
-  .modal-sub { margin-bottom:8px; }
   .modal-actions { gap:8px; }
   .primary-btn { padding:10px 6px; }
 }
 @media(max-height:600px) {
-  .modal-actions { grid-template-columns:1.2fr 1fr 1fr; gap:6px; }
-  .modal-actions .primary-btn { grid-column:auto; font-size:15px; }
+  #complete-modal .modal-actions { grid-template-columns:1.2fr 1fr 1fr; gap:6px; }
+  #complete-modal .modal-actions .primary-btn { grid-column:auto; font-size:15px; }
   .secondary-btn { font-size:14px; }
   .ba-slider { max-width:28vh; }
   .ba-tag { font-size:9px; padding:3px 6px; }
@@ -771,18 +709,17 @@ export const styles = `
   #calendar div:last-child { grid-column:span 2; }
   #calendar svg { width:20px; }
   #calendar b { font-size:16px; }
-  #gift-msg { margin:5px 0; }
+  #calendar { margin-bottom:10px; }
   #complete-modal .modal-card {
     display:grid; grid-template-columns:40% 1fr; column-gap:8px; align-items:center;
   }
-  #complete-modal .ba-slider { grid-area:1 / 1 / 5 / 2; max-width:114px; margin:auto; }
-  #complete-modal .modal-stats, #complete-modal .modal-actions { grid-column:span 2; }
-  #complete-modal .modal-stats { margin:6px 0; }
-  .ba-tag.is-before { left:2px; }
+  #complete-modal .dialog-head, #complete-modal .modal-actions { grid-column:span 2; }
+  #complete-modal .ba-slider { grid-area:2 / 1 / 4 / 2; max-width:114px; margin:0 auto 8px; }
+  #complete-modal .modal-stats { margin:0 0 8px; }
+  .ba-tag.is-before  .ba-tag.is-before { left:2px; }
   .ba-tag.is-after { right:2px; }
   #result-stars { justify-self:center; margin:0; font-size:18px; }
-  #modal-heading { font-size:19px; }
-  #modal-sub, #result-goals { margin:0; font-size:13px; }
+  #complete-modal .stat-chip span { font-size:11px; }
 }
 @media (min-width:600px) and (min-height:700px) {
   .topbar { padding-block:18px; }

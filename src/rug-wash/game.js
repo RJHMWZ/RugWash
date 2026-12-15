@@ -9,6 +9,7 @@ import Engine from './engine';
 import Tex from './textures';
 import Audio from './audio';
 import { createLobby } from './lobby';
+import { createDialogs } from './dialogs';
 import { finishOrder, nextOrder } from './profile';
 
 export function startRugWash(hud, surface, publish, signal) {
@@ -87,7 +88,8 @@ export function startRugWash(hud, surface, publish, signal) {
   let activeShineSweep = null; // Silky diagonal sunlight sheen when a side hits 100% spotless!
   let activeFlip = null;       // 3D horizontal rug flip
   let activeRugSwap = null;    // Carpet roll-up exit -> new dirty carpet unroll entrance!
-  const lobby = createLobby(find, listen, previewMode, (id, resume) => {
+  const dialogs = createDialogs(signal);
+  const lobby = createLobby(find, listen, previewMode, dialogs, (id, resume) => {
     if (!resume) startNewGame(id);
     else updateHud();
     lastTs = performance.now();
@@ -137,7 +139,7 @@ export function startRugWash(hud, surface, publish, signal) {
 
   function currentMudTint() {
     const pal = Tex.RUG_PALETTES[preset().rug] || Tex.RUG_PALETTES.persian;
-    return state && state.side === 'back' ? 'rgba(196, 147, 89, 0.77)' : pal.mudTint;
+    return state && state.side === 'back' ? 'rgba(122, 113, 98, 0.77)' : pal.mudTint;
   }
 
   function currentFluidTheme() {
@@ -153,8 +155,6 @@ export function startRugWash(hud, surface, publish, signal) {
 
   function updateHud() {
     const goal = Engine.progress(state);
-    find('level-label').textContent = 'Level ' + state.levelNum;
-    find('step-count').textContent = state.moveCount + (state.moveCount === 1 ? ' move' : ' moves');
     const busy = !!(state.completed || state.finalRinseReady || state.frontCompleted && state.side === 'front');
     boost.disabled = busy || !profile.boosts;
     tools.classList.toggle('inactive', busy);
@@ -321,7 +321,7 @@ export function startRugWash(hud, surface, publish, signal) {
   }
 
   // 2026-12-04：用每格原始泥量计算行程和受力，擦除、音效和水脊共用刃口位置。
-  const strokeTiming = { press: 0.11, push: 0.44, lift: 0.10, recovery: 0.34, dragPerLayer: 0.010 };
+  const strokeTiming = { press: 0.16, push: 0.88, lift: 0.16, recovery: 0.46, dragPerLayer: 0.016 };
 
   function prepareStroke(w, result) {
     const original = w.dirtSnapshot.slice();
@@ -349,7 +349,7 @@ export function startRugWash(hud, surface, publish, signal) {
     if (time < strokeTiming.press) {
       const p = time / strokeTiming.press;
       w.lift = (1 - p) * (1 - p);
-      w.progress = -0.105 * w.lift;
+      w.progress = -0.045 * w.lift;
       return;
     }
     const k = w.segments.findIndex(segment => time < segment.end);
@@ -364,11 +364,11 @@ export function startRugWash(hud, surface, publish, signal) {
     }
     const exit = Math.min(1, (time - w.pushEnd) / strokeTiming.lift);
     w.lift = exit * exit;
-    w.progress = 1 + 0.07 * exit * (2 - exit);
+    w.progress = 1 + 0.038 * exit * (2 - exit);
     // 2026-12-04：抬刃后向站位回收，清洁边界留在毯边，不跟随工具倒退。
     const back = Math.max(0, Math.min(1, (time - w.pushEnd - strokeTiming.lift) / strokeTiming.recovery));
     const easedBack = back * back * (3 - 2 * back);
-    w.toolProgress = w.progress - 1.18 * easedBack;
+    w.toolProgress = w.progress - 1.10 * easedBack;
   }
 
   // Heavy press-in -> weighted steady glide -> whip-off flick curve
@@ -546,6 +546,7 @@ export function startRugWash(hud, surface, publish, signal) {
     if (res.finalRinseReady) pendingRinseDelay = usesWasher ? 360 : 220;
     if (res.clearCount === 0) return;
 
+    lobby.vibrate(res.clearCount >= 2 || state.combo >= 3 ? 'medium' : 'light');
     Audio.playClearChime(state.combo, res.clearCount);
     screenShake = Math.max(screenShake, res.clearCount >= 2 ? 3.2 : 2.0);
 
@@ -937,15 +938,9 @@ export function startRugWash(hud, surface, publish, signal) {
   }
 
   function showCompletionModal() {
-    const { first, stars } = finishOrder(profile, state);
+    const { stars } = finishOrder(profile, state);
     lobby.save();
-    const goals = [];
-    if (state.boostsUsed) goals.push('No boost');
-    if (state.moveCount > preset().par) goals.push('≤ ' + preset().par + ' moves');
-    find('result-goals').textContent = goals.length ? '☆ ' + goals.join('   ☆ ') : '';
     find('result-stars').textContent = '★'.repeat(stars) + '☆'.repeat(3 - stars);
-    find('modal-sub').textContent = (first ? '⚡ +1 · ' : '') +
-      'Best ' + profile.records[currentPreset].best + ' moves';
     btnNextRug.textContent = nextOrder(profile) ? 'Next  →' : 'All orders';
     updateHud();
     imgBeforeEl.src = beforeDataUrl;
@@ -957,7 +952,8 @@ export function startRugWash(hud, surface, publish, signal) {
     statMovesEl.textContent = String(state.moveCount);
     statScrubsEl.textContent = String(state.scrubberCount);
     statWashersEl.textContent = String(state.washerCount);
-    modalEl.hidden = false;
+    lobby.vibrate('heavy');
+    dialogs.open(modalEl);
   }
 
   function getPlacedFoamGroups() {
@@ -1171,23 +1167,15 @@ export function startRugWash(hud, surface, publish, signal) {
       activeFinaleWash.lastSprayX = activeFinaleWash.lastSprayY = null;
     }
     updateHud();
-    find('mission').textContent = preset().name + ' · ' + preset().subtitle;
-    find('star-goal').textContent = '★★★  No boost · ≤ ' + preset().par + ' moves';
-    pause.hidden = false;
+    dialogs.open(pause);
   }
 
   listen(find('pause'), 'click', pauseGame);
   listen(document, 'visibilitychange', () => { if (document.hidden) pauseGame(); });
-  listen(find('resume'), 'click', () => pause.hidden = true);
-  listen(btnRestart, 'click', () => startNewGame(currentPreset));
-  listen(find('go-home'), 'click', () => {
-    pause.hidden = true;
-    lobby.show(currentPreset);
-  });
-  listen(find('result-home'), 'click', () => {
-    modalEl.hidden = true;
-    lobby.show();
-  });
+  listen(find('resume'), 'click', () => dialogs.close(pause));
+  listen(btnRestart, 'click', () => dialogs.close(pause, () => startNewGame(currentPreset)));
+  listen(find('go-home'), 'click', () => dialogs.close(pause, () => lobby.show(currentPreset)));
+  listen(find('result-home'), 'click', () => dialogs.close(modalEl, () => lobby.show()));
 
   function changeTray(action) {
     if (!canAssist()) return;
@@ -1211,18 +1199,19 @@ export function startRugWash(hud, surface, publish, signal) {
 
   listen(btnNextRug, 'click', function () {
     Audio.unlock();
-    const next = nextOrder(profile);
-    if (next) transitionToLevel(next);
-    else {
-      modalEl.hidden = true;
-      lobby.show();
-      lobby.orders();
-    }
+    dialogs.close(modalEl, () => {
+      const next = nextOrder(profile);
+      if (next) transitionToLevel(next);
+      else {
+        lobby.show();
+        lobby.orders();
+      }
+    });
   });
 
   listen(btnReplayRug, 'click', function () {
     Audio.unlock();
-    transitionToLevel(currentPreset);
+    dialogs.close(modalEl, () => transitionToLevel(currentPreset));
   });
 
   const observer = new ResizeObserver(function () {
@@ -2657,13 +2646,19 @@ export function startRugWash(hud, surface, publish, signal) {
     startNewGame(initPreset);
 
     if (previewMode === 'sweep' || previewMode === 'moss-sweep' || previewMode === 'wine-sweep') {
+      // Stage the same single-line clear even on levels without the tutorial opening.
+      if (initPreset !== 'persian') {
+        const opening = Engine.createGameState('persian', {seed:11});
+        state.tray[0] = opening.tray[0];
+        state.board[2] = opening.board[2];
+      }
       const origFoam = Array.from(getPlacedFoamGroups().values());
       origFoam.push({ cells: [[2,2],[2,3],[2,4]], seed: 11 });
       const res = Engine.applyPlacement(state, 0, 2, 2);
       if (res.valid) {
         updateHud();
         triggerMoveAnimations(res, 'p_1', origFoam);
-        step(0.46, 1);
+        step(0.74, 1);
         render(1);
       }
     } else if (previewMode === 'runoff') {
@@ -2673,7 +2668,8 @@ export function startRugWash(hud, surface, publish, signal) {
       if (res.valid) {
         updateHud();
         triggerMoveAnimations(res, 'p_1', origFoam);
-        for (let k = 0; k < 22; k++) step(0.05, 1 + k * 0.05); // advance right to edge runoff splash!
+        const edgeTime = activeWipes[0].pushEnd + .08;
+        for (let t = 0; t < edgeTime; t += .05) step(Math.min(.05, edgeTime - t), 1 + t);
         render(2.1);
       }
     } else if (previewMode === 'rotary') {

@@ -58,10 +58,12 @@ async function checkDialogs(page, [width,height,top=0,bottom=0,left=0,right=0]) 
   async function check(id) {
     const modal = page.locator('#' + id + '-modal');
     await modal.waitFor({state:'visible'});
+    await modal.evaluate(layer => Promise.all(layer.getAnimations({subtree:true}).map(a => a.finished)));
     const data = await modal.evaluate(layer => {
       const card = layer.querySelector('.modal-card');
       const style = getComputedStyle(layer);
       return {
+        title:card.querySelector('h2').getBoundingClientRect().toJSON(),
         mask:layer.getBoundingClientRect().toJSON(), box:card.getBoundingClientRect().toJSON(),
         color:style.backgroundColor, blur:style.backdropFilter,
         overflow:card.scrollHeight - card.clientHeight, horizontal:card.scrollWidth - card.clientWidth
@@ -70,6 +72,9 @@ async function checkDialogs(page, [width,height,top=0,bottom=0,left=0,right=0]) 
     const {box,mask,color,blur} = data;
     const label = id + ' ' + width + 'x' + height;
     assert.deepEqual([mask.x,mask.y,mask.width,mask.height], [0,0,width,height],label);
+    assert.ok(Math.abs(data.title.x + data.title.width/2 - box.x - box.width/2) < 2, label);
+    assert.ok(data.title.y > box.y && data.title.y < box.y + 36 * box.width/390 + 4, label);
+    assert.equal(blur,'blur(3px)',label);
     assert.equal(color,'rgba(0, 0, 0, 0.52)', label);
     reference ??= [box.width,blur];
     assert.deepEqual([box.width,blur],reference,label);
@@ -78,7 +83,7 @@ async function checkDialogs(page, [width,height,top=0,bottom=0,left=0,right=0]) 
     assert.equal(data.horizontal,0,label);
     assert.equal(data.overflow,0,label);
   }
-  for (const [button,id,close] of [['settings','settings','settings-close'],['daily','gift','gift-close'],['orders','gallery','btn-close-gallery']]) {
+  for (const [button,id,close] of [['settings','settings','settings-close'],['daily','gift',null],['orders','gallery','btn-close-gallery']]) {
     await page.click('#'+button);
     await check(id);
     if (id === 'gallery') {
@@ -88,11 +93,20 @@ async function checkDialogs(page, [width,height,top=0,bottom=0,left=0,right=0]) 
       assert.equal(await grid.locator('.is-current').textContent(), '12');
       assert.equal(await grid.locator('.level-stars').count(), PRESET_ORDER.length - 1);
     }
-    await page.click('#'+close);
+    if (id === 'gift') {
+      assert.equal(await page.locator('#gift-modal button').count(),1);
+      assert.equal(await page.locator('#gift-msg').count(),0);
+      assert.equal(await page.locator('#gift-title').evaluate(el => getComputedStyle(el).textAlign),'center');
+      await page.mouse.click(5, height/2);
+      await page.locator('#gift-modal').waitFor({state:'hidden'});
+    } else await page.click('#'+close);
   }
   await page.click('#play');
   await page.click('#pause');
   await check('pause');
+  assert.equal(await page.locator('#pause-modal').innerText().then(t => t.replace(/\s+/g,' ').trim()), 'Pause Resume Restart Home');
+  await page.click('#resume');
+  await page.locator('#pause-modal').waitFor({state:'hidden'});
   await page.goto('http://preview.local/?preview=complete');
   await page.evaluate(area => {
     window.tt = { getWindowInfo: () => ({ safeArea: area }) };
@@ -128,14 +142,28 @@ async function checkDialogs(page, [width,height,top=0,bottom=0,left=0,right=0]) 
     await sound.click();
     assert.notEqual(await sound.getAttribute('aria-pressed'), before);
     await sound.click();
+    await page.evaluate(() => {
+      window.pulses = [];
+      window.tt.vibrateShort = ({type}) => window.pulses.push(type);
+    });
+    const vibration = page.locator('#vibration');
+    await vibration.click();
+    assert.equal(await vibration.getAttribute('aria-pressed'), 'false');
+    assert.deepEqual(await page.evaluate(() => window.pulses), []);
+    await vibration.click();
+    assert.deepEqual(await page.evaluate(() => window.pulses), ['light']);
+    await vibration.click();
     await page.click('#settings-close');
     await page.click('#daily.ready');
     await page.click('#claim');
     assert.equal(await page.locator('#daily.ready').count(), 0);
-    await page.click('#gift-close');
+    assert.equal(await page.textContent('#claim'),'Done');
+    await page.click('#claim');
+    await page.locator('#gift-modal').waitFor({state:'hidden'});
     await page.click('#orders');
     assert.equal(await page.locator('.level-tile:disabled').count(), PRESET_ORDER.length - 1);
     await page.click('.level-tile.is-current');
+    await page.locator('#gallery-modal').waitFor({state:'hidden'});
     const toolStyles = await page.locator('.tool-row button').evaluateAll(buttons => buttons.map(button => {
       const style = getComputedStyle(button);
       const badge = getComputedStyle(button.querySelector('b'));
@@ -144,7 +172,6 @@ async function checkDialogs(page, [width,height,top=0,bottom=0,left=0,right=0]) 
     assert.equal(toolStyles.length, 4);
     for (const style of toolStyles) assert.deepEqual(style, toolStyles[0]);
     assert.equal(await page.locator('.tool-row [title]').count(), 0);
-    assert.equal(await page.locator('.tool-guide [role="img"]').count(),4);
     const counts = () => page.locator('.tool-row button b').allTextContents();
     assert.deepEqual(await counts(), ['3','3','2','3']);
     for (const id of ['hint','hint','rotate','btn-rescue','boost','boost']) await page.click('#' + id);
@@ -156,12 +183,18 @@ async function checkDialogs(page, [width,height,top=0,bottom=0,left=0,right=0]) 
     assert.deepEqual(await counts(), ['2','2','1','3']);
     await page.click('#pause');
     await page.click('#btn-restart');
+    await page.locator('#pause-modal').waitFor({state:'hidden'});
     assert.deepEqual(await counts(), ['3','3','2','3']);
+    await page.reload();
+    await page.click('#settings');
+    assert.equal(await vibration.getAttribute('aria-pressed'), 'false');
+    await page.click('#settings-close');
     await page.evaluate(ids => localStorage.setItem('rugwash_profile_v3', JSON.stringify({
       records: Object.fromEntries(ids.map(id => [id, { stars:3 }])), boosts:15
     })), PRESET_ORDER.slice(0, -1));
     await page.reload();
     for (const id of ['play','pause','go-home']) await page.click('#' + id);
+    await page.locator('#home').waitFor({state:'visible'});
     assert.equal(await page.textContent('#play-label'), 'Level 12');
     for (const screen of screens) await checkHome(page, ...screen);
     for (const screen of [screens[0],screens[1],screens[2],screens[5]]) await checkDialogs(page,screen);

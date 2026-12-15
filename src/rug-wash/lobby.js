@@ -1,9 +1,10 @@
 import Assets from './assets';
+import Tex from './textures';
 import Engine from './engine';
 import Audio from './audio';
 import { KEY, dayNumber, GIFTS, dailyStatus, claimGift, nextOrder, unlocked, readProfile, saveProfile } from './profile';
 
-export function createLobby(find, listen, preview, enter) {
+export function createLobby(find, listen, preview, dialogs, enter) {
   const levels = Engine.PRESET_ORDER;
   const home = find('home');
   const settings = find('settings-modal');
@@ -22,19 +23,24 @@ export function createLobby(find, listen, preview, enter) {
     if (!preview) find('session-note').hidden = saveProfile(storage, profile);
   }
 
-  function sound() {
+  function vibrate(type) {
+    if (!profile.vibration || preview || document.hidden) return;
+    try {
+      const host = [window.TTMinis?.game, window.tt].find(api => typeof api?.vibrateShort === 'function');
+      if (host) host.vibrateShort({type});
+      else navigator.vibrate?.({light:12, medium:22, heavy:35}[type]);
+    } catch { /* Optional on desktop and embedded browsers. */ }
+  }
+
+  function settingsState() {
+    find('vibration').setAttribute('aria-pressed', String(profile.vibration));
+    find('vibration-state').textContent = profile.vibration ? 'On' : 'Off';
     Audio.setMuted(profile.muted);
-    const icon = find(profile.muted ? 'icon-sound-off' : 'icon-sound-on');
     find('icon-sound-off').toggleAttribute('hidden', !profile.muted);
     find('icon-sound-on').toggleAttribute('hidden', profile.muted);
-    const copy = icon.cloneNode(true);
-    copy.removeAttribute('id');
-    find('sound-icon').replaceChildren(copy);
     find('sound-state').textContent = profile.muted ? 'Off' : 'On';
-    for (const id of ['home-sound', 'btn-sound']) {
-      find(id).setAttribute('aria-pressed', String(!profile.muted));
-      find(id).title = profile.muted ? 'Sound off' : 'Sound on';
-    }
+    find('home-sound').setAttribute('aria-pressed', String(!profile.muted));
+    find('home-sound').title = profile.muted ? 'Sound off' : 'Sound on';
   }
 
   function decorate() {
@@ -50,7 +56,7 @@ export function createLobby(find, listen, preview, enter) {
     home.style.setProperty('--floor', 'url("' + url('homeFloor') + '")');
   }
 
-  function rewards(granted = 0) {
+  function rewards() {
     const { ready, index } = dailyStatus(profile);
     find('daily').classList.toggle('ready', ready);
     find('daily').setAttribute('aria-label', ready ? 'Daily gift available' : 'Daily gift');
@@ -60,8 +66,6 @@ export function createLobby(find, listen, preview, enter) {
       const cls = i < index || (!ready && i === index) ? 'claimed' : i === index ? 'today' : '';
       return '<div class="' + cls + '">Day ' + (i + 1) + '<b>' + bolt + '×' + count + '</b></div>';
     }).join('');
-    find('gift-msg').textContent = granted ? '⚡ +' + granted :
-      ready ? '' : 'Next gift tomorrow';
     find('claim').textContent = ready ? 'Claim ×' + GIFTS[index] : 'Done';
   }
 
@@ -98,7 +102,7 @@ export function createLobby(find, listen, preview, enter) {
       }
       list.append(button);
     });
-    gallery.hidden = false;
+    dialogs.open(gallery);
     list.querySelector('.is-current')?.scrollIntoView({block:'nearest'});
   }
 
@@ -106,8 +110,12 @@ export function createLobby(find, listen, preview, enter) {
     resumeId = resume;
     home.hidden = false;
     const preset = Engine.PRESETS[selectedLevel()];
-    for (const variant of ['clean', 'dirty'])
-      find('hero-' + variant).src = url('rug_' + preset.rug + '_front_' + variant);
+    find('hero-clean').src = url('rug_' + preset.rug + '_front_clean');
+    const spill = find('hero-dirty');
+    if (ready && spill.dataset.level !== String(preset.levelNum)) {
+      Tex.paintSpill(spill, preset.dirtTheme, preset.levelNum);
+      spill.dataset.level = preset.levelNum;
+    }
     play.disabled = !ready;
     find('orders').disabled = !ready;
     const label = 'Level ' + preset.levelNum;
@@ -119,8 +127,12 @@ export function createLobby(find, listen, preview, enter) {
   function start(id) {
     if (!ready || !unlocked(profile, id)) return;
     Audio.unlock();
-    home.hidden = gallery.hidden = true;
-    enter(id, id === resumeId);
+    const begin = () => {
+      home.hidden = true;
+      enter(id, id === resumeId);
+    };
+    if (gallery.hidden) begin();
+    else dialogs.close(gallery, begin);
   }
 
   listen(play, 'click', () => start(selectedLevel()));
@@ -129,39 +141,44 @@ export function createLobby(find, listen, preview, enter) {
     const button = e.target.closest('button');
     if (button) start(button.dataset.order);
   });
-  listen(find('btn-close-gallery'), 'click', () => gallery.hidden = true);
-  listen(find('daily'), 'click', () => { gift.hidden = false; rewards(); });
-  listen(find('gift-close'), 'click', () => gift.hidden = true);
+  listen(find('btn-close-gallery'), 'click', () => dialogs.close(gallery));
+  listen(find('daily'), 'click', () => { dialogs.open(gift); rewards(); });
   listen(find('claim'), 'click', () => {
-    if (!dailyStatus(profile).ready) { gift.hidden = true; return; }
-    const count = claimGift(profile);
+    if (!dailyStatus(profile).ready) { dialogs.close(gift); return; }
+    claimGift(profile);
     save();
-    rewards(count);
+    rewards();
     Audio.playClearChime(2, 2);
   });
-  listen(find('settings'), 'click', () => settings.hidden = false);
-  listen(find('settings-close'), 'click', () => settings.hidden = true);
+  listen(find('settings'), 'click', () => dialogs.open(settings));
+  listen(find('settings-close'), 'click', () => dialogs.close(settings));
   for (const modal of [settings, gift, gallery]) listen(modal, 'click', e => {
-    if (e.target === modal) modal.hidden = true;
+    if (e.target === modal) dialogs.close(modal);
   });
-  for (const id of ['btn-sound', 'home-sound']) listen(find(id), 'click', () => {
+  listen(find('vibration'), 'click', () => {
+    profile.vibration = !profile.vibration;
+    settingsState();
+    save();
+    if (profile.vibration) vibrate('light');
+  });
+  listen(find('home-sound'), 'click', () => {
     profile.muted = !profile.muted;
-    sound();
+    settingsState();
     save();
     Audio.playPickup();
   });
   listen(window, 'focus', () => rewards());
   listen(document, 'visibilitychange', () => { if (!document.hidden) rewards(); });
-  sound();
+  settingsState();
   decorate();
   show();
   if (preview) home.hidden = true;
   return {
-    profile, save, show, orders,
+    profile, save, show, orders, vibrate,
     sync(event) {
       if (preview || event.key !== KEY || !event.newValue || event.storageArea !== storage) return false;
       Object.assign(profile, readProfile(storage));
-      sound();
+      settingsState();
       if (!home.hidden) show(resumeId);
       if (!gallery.hidden) orders();
       return true;

@@ -14,7 +14,7 @@ export default (function () {
       gold: '#dfa94b',
       ivory: '#faf2e2',
       fringe: '#f1e6d2',
-      mudTint: 'rgba(191, 104, 44, 0.78)'
+      mudTint: 'rgba(102, 87, 78, 0.78)'
     },
     moss: {
       base: '#4b7396',       // bright Williamsburg French blue (pops against forest green moss!)
@@ -25,7 +25,7 @@ export default (function () {
       gold: '#d9a64c',
       ivory: '#fbf5e8',
       fringe: '#f2e9d8',
-      mudTint: 'rgba(107, 138, 44, 0.78)'
+      mudTint: 'rgba(77, 93, 44, 0.78)'
     },
     wine: {
       base: '#ebe0cb',       // luminous ivory cream manor rug (pops against charcoal soot & red wine!)
@@ -36,7 +36,7 @@ export default (function () {
       gold: '#cfa047',
       ivory: '#fffdf7',
       fringe: '#f4ecdc',
-      mudTint: 'rgba(207, 56, 91, 0.78)'
+      mudTint: 'rgba(120, 48, 86, 0.78)'
     }
   };
 
@@ -172,7 +172,10 @@ export default (function () {
 
     const imgAsset = getAsset('rug_' + presetId + '_front_clean');
     if (imgAsset) {
+      ctx.save();
+      ctx.filter = 'saturate(125%) brightness(109%)';
       ctx.drawImage(imgAsset, 0, 0, S, S);
+      ctx.restore();
       return canvas;
     }
 
@@ -595,7 +598,7 @@ export default (function () {
     const mudTile = getMudFluidTile(tKey);
     if (mudTile) {
       ctx.save();
-      ctx.globalAlpha = finale ? (tKey === 'back' ? 0.44 : 0.50) : (tKey === 'back' ? 0.22 : 0.28);
+      ctx.globalAlpha = finale ? (tKey === 'back' ? 0.44 : 0.50) : (tKey === 'back' ? 0.10 : 0.09);
       const pat = ctx.createPattern(mudTile, 'repeat');
       ctx.fillStyle = pat;
       ctx.fillRect(0, 0, size, size);
@@ -730,11 +733,49 @@ export default (function () {
     return c;
   }
 
-  // Extreme TT-Impact Organic Filth Layers (95%+ opaque dramatic grime!)
+  // The atlas contains grime alone. The carpet always comes from the clean layer.
   function spillRegion(atlas, theme) {
     const tile = { swamp:0, moss:1, wine:2, back:3, back_seep:3 }[theme] ?? 0;
     const half = atlas.naturalWidth / 2;
     return { x:(tile%2)*half+3, y:Math.floor(tile/2)*half+3, size:half-6 };
+  }
+
+  function paintSpill(canvas, theme, level) {
+    const atlas = getAsset('spills');
+    if (!atlas) return;
+    const ctx = canvas.getContext('2d');
+    const size = canvas.width;
+    const region = spillRegion(atlas,theme);
+    ctx.save();
+    ctx.clearRect(0,0,size,size);
+    ctx.translate(size/2,size/2);
+    ctx.rotate((Math.floor((level-1)/3) % 4) * Math.PI/2);
+    ctx.drawImage(atlas,region.x,region.y,region.size,region.size,-size/2,-size/2,size,size);
+    ctx.restore();
+
+    // Thin the deposit across the woven border and center motif. Only the
+    // spill rotates; its mask is anchored to the rug in normalized coordinates.
+    const n = 192;
+    const mask = createCanvas(n,n);
+    const g = mask.getContext('2d');
+    const pixels = g.createImageData(n,n);
+    const seed = level*137;
+    for (let y=0; y<n; y++) {
+      for (let x=0; x<n; x++) {
+        const u = (x+.5)/n, v = (y+.5)/n;
+        const edge = Math.min(u,v,1-u,1-v);
+        const noise = fbm(u*7,v*7,seed,5)-.5;
+        const band = Math.min(1,Math.max(0,(edge + noise*.21 - .025)/.145));
+        const center = Math.max(0,1-Math.hypot(u-.5,v-.5)/.21);
+        const opacity = .26 + .49*band + noise*.85 - .29*center;
+        pixels.data[(y*n+x)*4+3] = 255*Math.max(.11,Math.min(.96,opacity));
+      }
+    }
+    g.putImageData(pixels,0,0);
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-in';
+    ctx.drawImage(mask,0,0,size,size);
+    ctx.restore();
   }
 
   function createMudLayers(dirtGrid, size, seed, dirtTheme, side, level = 1) {
@@ -746,24 +787,9 @@ export default (function () {
     const lightCanvas = createCanvas(S, S);
     const lctx = lightCanvas.getContext('2d');
 
-    // Use external high-res dirty texture directly if present in ./assets/
-    const externalKey = side === 'back' ? 'rug_back_dirty' : (
-      theme === 'swamp' ? 'rug_persian_front_dirty' :
-      theme === 'moss' ? 'rug_moss_front_dirty' : 'rug_wine_front_dirty'
-    );
-    const atlas = getAsset('spills');
-    const extDirty = atlas || getAsset(externalKey);
-
-    if (atlas) {
-      // Bake a single quadrant into the erasable layer. Inset to avoid bleeding at seams.
-      const region = spillRegion(atlas, theme);
-      lctx.save();
-      lctx.translate(S/2,S/2);
-      lctx.rotate((Math.floor((level-1)/3) % 4) * Math.PI/2);
-      lctx.drawImage(atlas, region.x, region.y, region.size, region.size, -S/2, -S/2, S, S);
-      lctx.restore();
-    } else if (extDirty) {
-      lctx.drawImage(extDirty, 0, 0, S, S);
+    const extDirty = getAsset('spills');
+    if (extDirty) {
+      paintSpill(lightCanvas,theme,level);
     } else {
       const nW = 256;
       const noiseCanvas = createCanvas(nW, nW);
@@ -996,11 +1022,15 @@ export default (function () {
 
     const extBg = getAsset('bgPatio');
     if (extBg) {
-      // Cover-fit external patio image
+      // Cool the wash bay without tinting the revealed carpet.
+      ctx.filter = "saturate(55%)";
       const scale = Math.max(w / extBg.naturalWidth, h / extBg.naturalHeight);
       const dw = extBg.naturalWidth * scale;
       const dh = extBg.naturalHeight * scale;
       ctx.drawImage(extBg, (w - dw) * 0.5, (h - dh) * 0.5, dw, dh);
+      ctx.filter = "none";
+      ctx.fillStyle = 'rgba(75,117,149,.18)';
+      ctx.fillRect(0,0,w,h);
       return canvas;
     }
 
@@ -1406,7 +1436,7 @@ export default (function () {
     if (distance <= 0) return;
     ctx.save();
     ctx.globalAlpha = fade;
-    ctx.fillStyle = 'rgba(31,53,58,.14)';
+    ctx.fillStyle = 'rgba(31,53,58,.06)';
     ctx.fillRect(0, -cell * 0.48, distance, cell * 0.96);
     ctx.beginPath();
     ctx.rect(0, -cell * 0.48, distance, cell * 0.96);
@@ -1433,18 +1463,13 @@ export default (function () {
   function getMudFluidTile(theme) {
     const key = theme || 'swamp';
     if (cachedMudTiles[key]) return cachedMudTiles[key];
-    const assetKey =
-      key === 'moss' ? 'rug_moss_front_dirty' :
-      key === 'wine' ? 'rug_wine_front_dirty' :
-      key === 'back' ? 'rug_back_dirty' : 'rug_persian_front_dirty';
-    const atlas = getAsset('spills');
-    const src = atlas || getAsset(assetKey) || getAsset('rug_persian_front_dirty');
+    const src = getAsset('spills');
     if (!src) return null;
     // Build a seamless 256x256 wet-mud tile mirrored from a rich region of the current level's dirty texture
     const half = 128;
     const tile = createCanvas(half * 2, half * 2);
     const tctx = tile.getContext('2d');
-    const region = atlas ? spillRegion(atlas,key) : {x:0,y:0,size:src.naturalWidth};
+    const region = spillRegion(src,key);
     const sx = region.x + Math.round(region.size * .24);
     const sy = region.y + Math.round(region.size * .36);
     const sw = Math.round(region.size * .22);
@@ -1479,10 +1504,10 @@ export default (function () {
     const src = getAsset('foamSuds');
     if (!src) return null;
     const palette =
-      key === 'moss' ? { latte: '#c7dc83', muddy: '#819b36' } :
-      key === 'wine' ? { latte: '#ffafbd', muddy: '#df4973' } :
-      key === 'back' ? { latte: '#fbe1b4', muddy: '#d7a465' } :
-      { latte: '#ffcf96', muddy: '#ba733e' };
+      key === 'moss' ? { latte: '#b9c599', muddy: '#687843' } :
+      key === 'wine' ? { latte: '#ddb9d0', muddy: '#89406d' } :
+      key === 'back' ? { latte: '#d1caba', muddy: '#918272' } :
+      { latte: '#cdbfb4', muddy: '#80695e' };
     cachedTintedFoamsMap[key] = {
       white: src,
       latte: makeTintedFoam(src, palette.latte, 0.50),
@@ -1779,50 +1804,65 @@ export default (function () {
       }
     }
 
-    // 胶刃受压弓起，抬手时整把刮具与接触影拉开距离。
-    ctx.fillStyle = 'rgba(28,24,19,.28)';
-    ctx.beginPath();
-    ctx.ellipse(0.025 + lift * 0.21, 0.043 + lift * 0.16, 0.13, 0.56, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.translate(-lift * 0.12, -lift * 0.09);
-    ctx.fillStyle = '#253537';
-    ctx.beginPath();
-    ctx.moveTo(-0.092,-0.53);
-    ctx.lineTo(0.032,-0.5);
-    ctx.quadraticCurveTo(-pressure * 0.10,0,0.032,0.5);
-    ctx.lineTo(-0.092,0.53);
-    ctx.closePath();
-    ctx.fill();
-    const steel = ctx.createLinearGradient(-0.19,0,-0.04,0);
-    steel.addColorStop(0,'#43595b'); steel.addColorStop(0.29,'#d6dad1');
-    steel.addColorStop(0.48,'#f5f1db'); steel.addColorStop(0.63,'#9caaa4'); steel.addColorStop(1,'#47605e');
-    ctx.fillStyle = steel;
-    roundRect(ctx,-0.19,-0.56,0.15,1.12,0.035);
-    ctx.fill();
-    ctx.strokeStyle = '#657773';
-    ctx.lineWidth = 0.037;
-    ctx.beginPath();
-    ctx.moveTo(-0.14,-0.29); ctx.lineTo(-0.22,0); ctx.lineTo(-0.14,0.29); ctx.stroke();
-    for (const y of [-0.43, 0.43]) {
-      ctx.fillStyle = '#435655';
-      ctx.beginPath(); ctx.arc(-0.12,y,0.024,0,Math.PI*2); ctx.fill();
+    // In cell units, x=0 follows the exact foam and dirt removal boundary.
+    function plate(x, y, width, height, radius, fill) {
+      roundRect(ctx,x,y,width,height,radius);
+      ctx.fillStyle = fill;
+      ctx.fill();
     }
+    const spread = .58 + .045 * pressure;
+    plate(-.65 + lift*.15, -spread+.08+lift*.16, .73, spread*2, .13, 'rgba(17,34,42,.38)');
+    ctx.translate(-lift*.10,-lift*.09);
 
-    // 2026-12-04：杆从刮头中心沿推进轴向后伸，推到毯边时才露出手套和短袖口。
-    ctx.translate(-0.15, 0);
-    ctx.scale(-1, 1);
+    // White microfiber skirt, dark rubber lip, and a glossy enamel cover.
+    plate(-.69,-spread,.72,2*spread,.13,'#113952');
+    plate(-.66,-spread+.03,.64,2*spread-.06,.11,'#fffdf3');
+    for (let j=-5; j<=5; j++) {
+      plate(-.68,j*.094-.039,.15,.079,.036,j%2 ? '#d5e9ec' : '#fffcf2');
+    }
+    plate(-.57,-.54,.49,1.08,.09,'#09425c');
+    const enamel = ctx.createLinearGradient(-.55,0,-.10,0);
+    enamel.addColorStop(0,'#00889d');
+    enamel.addColorStop(.32,'#61f6ef');
+    enamel.addColorStop(.55,'#12cddd');
+    enamel.addColorStop(1,'#07768d');
+    plate(-.53,-.505,.415,1.01,.055,enamel);
+    for (const y of [-.46,.385]) plate(-.49,y,.32,.075,.03,'#ffdc5b');
+
+    // The glove follows the head; extend only the sleeve past the edge of the board.
+    ctx.translate(-.34,0);
+    ctx.scale(-1,1);
+    // Pivot the handle toward the board interior so the cleaned strip stays visible.
+    const direction = (stroke.type === 'row' ? 1 : -1) * (stroke.index < 4 ? 1 : -1);
+    const angle = direction * (.37 - .14 * travel + .06 * lift);
+    ctx.rotate(angle);
+    reachCells /= Math.cos(angle);
     const grip = getAsset('cleanerGrip');
-    const gripWidth = 2.8;
+    const gripWidth = 3.35;
+    const stem = 1.55;
     if (grip) {
       const gripHeight = gripWidth * grip.naturalHeight / grip.naturalWidth;
-      const top = -gripHeight * 0.53; // 原画杆轴在图高的 53% 处。
-      const stem = reachCells + 0.14 - gripWidth;
-      ctx.drawImage(grip, grip.naturalWidth * 0.04, 0, grip.naturalWidth * 0.08,
-        grip.naturalHeight, 0, top, stem + 0.012, gripHeight);
-      ctx.drawImage(grip, stem, top, gripWidth, gripHeight);
-    } else {
-      ctx.fillStyle = '#9daaa7';
-      roundRect(ctx, 0, -0.065, reachCells, 0.13, 0.055);
+      const top = -gripHeight * .53;
+      const sleeve = reachCells - stem - gripWidth;
+      if (sleeve > 0) {
+        ctx.drawImage(grip,grip.naturalWidth*.93,0,grip.naturalWidth*.05,grip.naturalHeight,
+          stem+gripWidth-.02,top,sleeve+.02,gripHeight);
+      }
+      ctx.drawImage(grip,stem,top,gripWidth,gripHeight);
+    }
+    const pole = ctx.createLinearGradient(0,-.09,0,.09);
+    pole.addColorStop(0,'#35495b');
+    pole.addColorStop(.36,'#fff');
+    pole.addColorStop(.68,'#aacdd4');
+    pole.addColorStop(1,'#294858');
+    plate(0,-.112,grip ? stem+1.08 : reachCells,.224,.04,'#203f50');
+    plate(0,-.082,grip ? stem+1.08 : reachCells,.164,.035,pole);
+    plate(.02,-.15,.45,.30,.06,'#073e59');
+    plate(.08,-.11,.30,.22,.04,'#ffbe32');
+    for (const [radius, color] of [[.194,'#12384e'],[.147,'#ffee8c'],[.086,'#ef9121']]) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(0,0,radius,0,Math.PI*2);
       ctx.fill();
     }
     ctx.restore();
@@ -2183,7 +2223,7 @@ export default (function () {
     drawRugFringe: drawRugFringe,
     drawWashBayDrain: drawWashBayDrain,
     createSoakFilmCanvas: createSoakFilmCanvas,
-    createMudLayers: createMudLayers,
+    paintSpill, createMudLayers,
     createDeckCanvas: createDeckCanvas,
     drawFoamPiece: drawFoamPiece,
     drawDebrisItem: drawDebrisItem,
