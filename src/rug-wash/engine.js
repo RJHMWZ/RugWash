@@ -213,6 +213,7 @@
       combo: 0,
       moveCount: 0,
       boostsUsed: 0,
+      hints: 3, rotations: 3, refreshes: 2,
       clearsTotal: 0,
       scrubberCount: 0,
       washerCount: 0,
@@ -677,6 +678,46 @@
     };
   }
 
+  function rotatedTray(state) {
+    let changed = false;
+    const tray = state.tray.map(piece => {
+      if (!piece) return null;
+      const cells = piece.cells.map(([r,c]) => [c, piece.rows - 1 - r]);
+      if (cells.every(([r,c]) => piece.cells.some(([y,x]) => r === y && c === x))) return piece;
+      changed = true;
+      return { ...piece, cells, rows:piece.cols, cols:piece.rows };
+    });
+    return changed && hasAnyValidMove({ board:state.board, tray }) ? tray : null;
+  }
+
+  function rotateTray(state) {
+    if (!state.rotations || state.completed || state.finalRinseReady) return false;
+    const tray = rotatedTray(state);
+    if (!tray) return false;
+    state.tray = tray;
+    state.rotations--;
+    state.needsRescue = false;
+    return true;
+  }
+
+  function refreshTray(state) {
+    if (state.completed || state.finalRinseReady) return false;
+    if (state.needsRescue) return rescueTray(state);
+    if (!state.refreshes) return false;
+    const trial = { ...state, tray: [] };
+    for (let attempt = 0; attempt < 4; attempt++) {
+      refillTray(trial);
+      if (trial.needsRescue) return false;
+      if (trial.tray.every((p,i) => p.shapeId === state.tray[i]?.shapeId)) continue;
+      state.tray = trial.tray;
+      state.pieceCounter = trial.pieceCounter;
+      state.rngSeed = trial.rngSeed;
+      state.refreshes--;
+      return true;
+    }
+    return false;
+  }
+
   function rescueTray(state) {
     if (state.completed || state.finalRinseReady) return false;
     const rng = makeRng(state.rngSeed++);
@@ -741,7 +782,7 @@
 
   return {
     GRID: GRID,
-    crossWash, progress, hint,
+    crossWash, progress, hint, rotatedTray, rotateTray, refreshTray,
     FRONT_SHAPES: FRONT_SHAPES,
     BACK_BIG_SHAPES: BACK_BIG_SHAPES,
     PRESETS: PRESETS,

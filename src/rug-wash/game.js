@@ -24,6 +24,7 @@ export function startRugWash(hud, surface, publish, signal) {
   const gallery = find('gallery-modal');
   const boost = find('boost');
   const hint = find('hint');
+  const rotate = find('rotate');
   let aiming = false;
   let suggestion = null;
   let delayed = null;
@@ -34,6 +35,7 @@ export function startRugWash(hud, surface, publish, signal) {
   debrisIcon.src = Laya.URL.formatURL(Assets.MANIFEST.debrisLeaves);
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let guideTime = 0;
+  let trayEffect = null;
   let rinseTransition = null;
   const cleanPctEl = find('clean-pct');
   const meterFillEl = find('meter-fill');
@@ -135,7 +137,7 @@ export function startRugWash(hud, surface, publish, signal) {
 
   function currentMudTint() {
     const pal = Tex.RUG_PALETTES[preset().rug] || Tex.RUG_PALETTES.persian;
-    return state && state.side === 'back' ? 'rgba(54, 42, 30, 0.82)' : pal.mudTint;
+    return state && state.side === 'back' ? 'rgba(196, 147, 89, 0.77)' : pal.mudTint;
   }
 
   function currentFluidTheme() {
@@ -156,8 +158,14 @@ export function startRugWash(hud, surface, publish, signal) {
     const busy = !!(state.completed || state.finalRinseReady || state.frontCompleted && state.side === 'front');
     boost.disabled = busy || !profile.boosts;
     tools.classList.toggle('inactive', busy);
-    hint.hidden = state.needsRescue;
-    btnRescue.hidden = !state.needsRescue;
+    hint.disabled = busy || state.needsRescue || !state.hints;
+    rotate.disabled = busy || !state.rotations || !Engine.rotatedTray(state);
+    btnRescue.disabled = busy || (!state.needsRescue && !state.refreshes);
+    btnRescue.classList.toggle('free', state.needsRescue);
+    btnRescue.setAttribute('aria-label', state.needsRescue ? 'Free refresh' : 'Refresh foam');
+    find('hint-count').textContent = state.hints;
+    find('rotate-count').textContent = state.rotations;
+    find('refresh-count').textContent = state.needsRescue ? '∞' : state.refreshes;
     boost.setAttribute('aria-pressed', String(aiming));
     boost.setAttribute('aria-label', aiming ? 'Cancel' : 'Cross wash');
     find('boost-count').textContent = profile.boosts;
@@ -173,7 +181,7 @@ export function startRugWash(hud, surface, publish, signal) {
   }
 
   function buildMudForCurrentSide() {
-    const mud = Tex.createMudLayers(state.dirt, TEX_SIZE, state.rngSeed, state.dirtTheme, state.side);
+    const mud = Tex.createMudLayers(state.dirt, TEX_SIZE, state.rngSeed, state.dirtTheme, state.side, state.levelNum);
     workingSoakFilm = Tex.createSoakFilmCanvas(TEX_SIZE, boardFoamSeed + (state.side === 'back' ? 77 : 0), state.side === 'back' ? 'back' : state.dirtTheme);
     if (state.side === 'front') frontSoakFilm = workingSoakFilm;
     workingLightMud = mud.lightMudCanvas;
@@ -246,7 +254,7 @@ export function startRugWash(hud, surface, publish, signal) {
 
   function startNewGame(presetId) {
     currentPreset = presetId || currentPreset;
-    delayed = suggestion = rinseTransition = null;
+    delayed = suggestion = rinseTransition = trayEffect = null;
     tools.hidden = false;
     aiming = false;
     pause.hidden = true;
@@ -1047,6 +1055,7 @@ export function startRugWash(hud, surface, publish, signal) {
     const slotIdx = findHitTraySlot(pos.x, pos.y);
     if (slotIdx === -1) return;
 
+    trayEffect = null;
     const piece = state.tray[slotIdx];
     const slot = layout.slots[slotIdx];
     const isTouch = e.pointerType === 'touch';
@@ -1142,10 +1151,14 @@ export function startRugWash(hud, surface, publish, signal) {
     updateHud();
   });
   listen(hint, 'click', () => {
-    if (!canAssist()) return;
+    if (!canAssist() || !state.hints) return;
+    if (!suggestion) {
+      suggestion = Engine.hint(state);
+      if (!suggestion) return;
+      state.hints--;
+    }
     aiming = false;
     guideTime = 0;
-    suggestion = Engine.hint(state);
     updateHud();
   });
 
@@ -1176,14 +1189,19 @@ export function startRugWash(hud, surface, publish, signal) {
     lobby.show();
   });
 
-  listen(btnRescue, 'click', function () {
-    if (!canAssist() || !state.needsRescue) return;
-    Audio.unlock();
-    if (Engine.rescueTray(state)) {
-      Audio.playPickup();
-      updateHud();
-    }
-  });
+  function changeTray(action) {
+    if (!canAssist()) return;
+    const previous = state.tray.slice();
+    if (!action(state)) return;
+    trayEffect = reduceMotion.matches ? null : { previous, rotate:action === Engine.rotateTray, age:0 };
+    suggestion = null;
+    aiming = false;
+    guideTime = 0;
+    Audio.playPickup();
+    updateHud();
+  }
+  listen(rotate, 'click', () => changeTray(Engine.rotateTray));
+  listen(btnRescue, 'click', () => changeTray(Engine.refreshTray));
 
   if (baRangeEl && baSliderEl) {
     listen(baRangeEl, 'input', function () {
@@ -1229,6 +1247,7 @@ export function startRugWash(hud, surface, publish, signal) {
 
   function step(dt, nowSec) {
     if (rinseTransition) moveToRinse(dt);
+    if (trayEffect && (trayEffect.age += dt) >= .44) trayEffect = null;
     if (delayed && (delayed.delay -= dt * 1000) <= 0) {
       const { callback } = delayed;
       delayed = null;
@@ -1615,6 +1634,13 @@ export function startRugWash(hud, surface, publish, signal) {
       const c = Math.floor(GRID / 2);
       x = rugX + (c + .5) * cell;
       y = rugY + (c + .5) * cell;
+      // Grow the preview from the sample tile along both axes.
+      ctx.save();
+      const spread = repeat ? Math.min(1, (t % 1.3) * 2.6) : 1;
+      const reach = cell * (.5 + GRID * spread);
+      ctx.beginPath();
+      ctx.rect(x - reach, y - reach, 2 * reach, 2 * reach);
+      ctx.clip();
       ctx.fillStyle = 'rgba(255,208,64,.32)';
       ctx.strokeStyle = '#ffe598';
       ctx.lineWidth = 2;
@@ -1622,6 +1648,7 @@ export function startRugWash(hud, surface, publish, signal) {
         ctx.fillRect(...rect);
         ctx.strokeRect(...rect);
       }
+      ctx.restore();
     } else if (rinse) {
       const sweep = repeat ? u : .5;
       x = rugX + rugSize * (.23 + .54 * sweep);
@@ -2096,9 +2123,10 @@ export function startRugWash(hud, surface, publish, signal) {
       ctx.restore();
     }
 
-    const opening = currentPreset === 'persian' && state.moveCount === 0 && state.side === 'front';
+    const opening = currentPreset === 'persian' && state.moveCount === 0 && state.side === 'front' &&
+      state.tray[0]?.shapeId === 'bar3H' && state.tray[0].cols === 3;
     const firstBack = currentPreset === 'wine' && state.side === 'back' && state.cleanCells === 0 &&
-      state.tray[0]?.shapeId === 'rect24' && Engine.canPlaceOnBoard(state.board, state.tray[0], 3, 2);
+      state.tray[0]?.shapeId === 'rect24' && state.tray[0].cols === 4 && Engine.canPlaceOnBoard(state.board, state.tray[0], 3, 2);
     const guide = suggestion || ((opening || firstBack) && !state.completed && !state.finalRinseReady ? {
       slot: 0, cells: state.tray[0].cells.map(([r,c]) => [r + (opening ? 2 : 3), c + 2])
     } : null);
@@ -2511,7 +2539,9 @@ export function startRugWash(hud, surface, publish, signal) {
 
       // Draw tray foam clouds (auto-scale giant back-side pieces cleanly inside their well!)
       for (let i = 0; i < 3; i++) {
-        const piece = state.tray[i];
+        const t = trayEffect ? Math.min(1, trayEffect.age / .44) : 1;
+        const swapping = trayEffect && !trayEffect.rotate;
+        const piece = swapping && t < .5 ? trayEffect.previous[i] : state.tray[i];
         if (!piece || (drag && drag.slotIdx === i)) continue;
         const sl = slots[i];
         if (guide && !aiming && guide.slot === i) {
@@ -2525,9 +2555,22 @@ export function startRugWash(hud, surface, publish, signal) {
         const maxWellW = sl.w * 0.72;
         const maxWellH = sl.h * 0.66;
         const trayCell = Math.min(cell * 0.72, maxWellW / piece.cols, maxWellH / piece.rows);
-        const ox = sl.cx - (piece.cols * trayCell) * 0.5;
-        const oy = sl.cy - (piece.rows * trayCell) * 0.5;
-        Tex.drawFoamPiece(ctx, piece.cells, trayCell, ox, oy, { seed: piece.seed, tint: currentSoapTint() });
+        ctx.save();
+        ctx.translate(sl.cx, sl.cy);
+        if (trayEffect?.rotate && piece !== trayEffect.previous[i]) {
+          const eased = t * t * (3 - 2 * t);
+          const oldCell = Math.min(cell * .72, maxWellW / piece.rows, maxWellH / piece.cols);
+          const scale = (1 + (oldCell / trayCell - 1) * (1 - eased)) * (1 - .2 * Math.sin(t * Math.PI));
+          ctx.rotate((eased - 1) * Math.PI / 2);
+          ctx.scale(scale, scale);
+        } else if (swapping) {
+          const scale = Math.sin(Math.abs(t - .5) * Math.PI);
+          ctx.globalAlpha = scale;
+          ctx.scale(scale, scale);
+        }
+        Tex.drawFoamPiece(ctx, piece.cells, trayCell, -piece.cols * trayCell / 2,
+          -piece.rows * trayCell / 2, { seed:piece.seed, tint:currentSoapTint() });
+        ctx.restore();
       }
     }
 

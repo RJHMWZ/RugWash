@@ -14,7 +14,7 @@ export default (function () {
       gold: '#dfa94b',
       ivory: '#faf2e2',
       fringe: '#f1e6d2',
-      mudTint: 'rgba(62, 43, 28, 0.78)'
+      mudTint: 'rgba(191, 104, 44, 0.78)'
     },
     moss: {
       base: '#4b7396',       // bright Williamsburg French blue (pops against forest green moss!)
@@ -25,7 +25,7 @@ export default (function () {
       gold: '#d9a64c',
       ivory: '#fbf5e8',
       fringe: '#f2e9d8',
-      mudTint: 'rgba(48, 76, 36, 0.78)'
+      mudTint: 'rgba(107, 138, 44, 0.78)'
     },
     wine: {
       base: '#ebe0cb',       // luminous ivory cream manor rug (pops against charcoal soot & red wine!)
@@ -36,7 +36,7 @@ export default (function () {
       gold: '#cfa047',
       ivory: '#fffdf7',
       fringe: '#f4ecdc',
-      mudTint: 'rgba(46, 38, 38, 0.80)'
+      mudTint: 'rgba(207, 56, 91, 0.78)'
     }
   };
 
@@ -731,7 +731,13 @@ export default (function () {
   }
 
   // Extreme TT-Impact Organic Filth Layers (95%+ opaque dramatic grime!)
-  function createMudLayers(dirtGrid, size, seed, dirtTheme, side) {
+  function spillRegion(atlas, theme) {
+    const tile = { swamp:0, moss:1, wine:2, back:3, back_seep:3 }[theme] ?? 0;
+    const half = atlas.naturalWidth / 2;
+    return { x:(tile%2)*half+3, y:Math.floor(tile/2)*half+3, size:half-6 };
+  }
+
+  function createMudLayers(dirtGrid, size, seed, dirtTheme, side, level = 1) {
     const S = size || 1024;
     const s = seed || 2026;
     const rng = makeRng(s);
@@ -745,9 +751,18 @@ export default (function () {
       theme === 'swamp' ? 'rug_persian_front_dirty' :
       theme === 'moss' ? 'rug_moss_front_dirty' : 'rug_wine_front_dirty'
     );
-    const extDirty = getAsset(externalKey);
+    const atlas = getAsset('spills');
+    const extDirty = atlas || getAsset(externalKey);
 
-    if (extDirty) {
+    if (atlas) {
+      // Bake a single quadrant into the erasable layer. Inset to avoid bleeding at seams.
+      const region = spillRegion(atlas, theme);
+      lctx.save();
+      lctx.translate(S/2,S/2);
+      lctx.rotate((Math.floor((level-1)/3) % 4) * Math.PI/2);
+      lctx.drawImage(atlas, region.x, region.y, region.size, region.size, -S/2, -S/2, S, S);
+      lctx.restore();
+    } else if (extDirty) {
       lctx.drawImage(extDirty, 0, 0, S, S);
     } else {
       const nW = 256;
@@ -1422,16 +1437,18 @@ export default (function () {
       key === 'moss' ? 'rug_moss_front_dirty' :
       key === 'wine' ? 'rug_wine_front_dirty' :
       key === 'back' ? 'rug_back_dirty' : 'rug_persian_front_dirty';
-    const src = getAsset(assetKey) || getAsset('rug_persian_front_dirty');
+    const atlas = getAsset('spills');
+    const src = atlas || getAsset(assetKey) || getAsset('rug_persian_front_dirty');
     if (!src) return null;
     // Build a seamless 256x256 wet-mud tile mirrored from a rich region of the current level's dirty texture
     const half = 128;
     const tile = createCanvas(half * 2, half * 2);
     const tctx = tile.getContext('2d');
-    const sx = Math.round(src.naturalWidth * (key === 'wine' ? 0.36 : 0.28));
-    const sy = Math.round(src.naturalHeight * (key === 'moss' ? 0.32 : 0.52));
-    const sw = Math.round(src.naturalWidth * 0.34);
-    const sh = Math.round(src.naturalHeight * 0.34);
+    const region = atlas ? spillRegion(atlas,key) : {x:0,y:0,size:src.naturalWidth};
+    const sx = region.x + Math.round(region.size * .24);
+    const sy = region.y + Math.round(region.size * .36);
+    const sw = Math.round(region.size * .22);
+    const sh = sw;
     tctx.drawImage(src, sx, sy, sw, sh, 0, 0, half, half);
     tctx.save(); tctx.translate(half * 2, 0); tctx.scale(-1, 1); tctx.drawImage(src, sx, sy, sw, sh, 0, 0, half, half); tctx.restore();
     tctx.save(); tctx.translate(0, half * 2); tctx.scale(1, -1); tctx.drawImage(src, sx, sy, sw, sh, 0, 0, half, half); tctx.restore();
@@ -1462,9 +1479,10 @@ export default (function () {
     const src = getAsset('foamSuds');
     if (!src) return null;
     const palette =
-      key === 'moss' ? { latte: '#7b9462', muddy: '#2d441f' } :
-      key === 'wine' ? { latte: '#9e5d73', muddy: '#491225' } :
-      { latte: '#a88c6c', muddy: '#4e3622' };
+      key === 'moss' ? { latte: '#c7dc83', muddy: '#819b36' } :
+      key === 'wine' ? { latte: '#ffafbd', muddy: '#df4973' } :
+      key === 'back' ? { latte: '#fbe1b4', muddy: '#d7a465' } :
+      { latte: '#ffcf96', muddy: '#ba733e' };
     cachedTintedFoamsMap[key] = {
       white: src,
       latte: makeTintedFoam(src, palette.latte, 0.50),
@@ -2108,6 +2126,27 @@ export default (function () {
   }
 
   // Draw a photorealistic stubborn debris item (crushed can / wet leaves / twigs & pinecone) embedded in mud or flying!
+  // Cache a cream rim on removable objects so printed details stay distinguishable.
+  const outlinedDebris = new Map();
+  function rimmedSprite(img) {
+    if (outlinedDebris.has(img)) return outlinedDebris.get(img);
+    const scale = 180 / Math.max(img.naturalWidth, img.naturalHeight);
+    const w = Math.round(img.naturalWidth*scale), h = Math.round(img.naturalHeight*scale);
+    const sprite = createCanvas(w+14,h+14);
+    const g = sprite.getContext('2d');
+    for (let i=0; i<12; i++) {
+      const a = i*Math.PI/6;
+      g.drawImage(img,7+6*Math.cos(a),7+6*Math.sin(a),w,h);
+    }
+    g.globalCompositeOperation = 'source-in';
+    g.fillStyle = '#fff9d8';
+    g.fillRect(0,0,sprite.width,sprite.height);
+    g.globalCompositeOperation = 'source-over';
+    g.drawImage(img,7,7,w,h);
+    outlinedDebris.set(img,sprite);
+    return sprite;
+  }
+
   function drawDebrisItem(ctx, kind, cx, cy, size, rot, alpha, liftZ) {
     const img = getAsset(kind);
     if (!img) return;
@@ -2133,7 +2172,7 @@ export default (function () {
     // Debris sprite lifted slightly upward when airborne
     ctx.translate(cx, cy - lift * 18);
     ctx.rotate(rot || 0);
-    ctx.drawImage(img, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+    ctx.drawImage(rimmedSprite(img), -drawW * 0.5, -drawH * 0.5, drawW, drawH);
     ctx.restore();
   }
 

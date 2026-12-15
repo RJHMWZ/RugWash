@@ -36,12 +36,15 @@ async function checkHome(page, width, height, top = 0, bottom = 0, left = 0, rig
     assert.ok(b.top >= top && b.bottom <= height - bottom && b.height >= 44, label + JSON.stringify(b));
   }
   assert.equal(data.icons.trim(), '');
+  assert.equal(play.width,orders.width,label);
+  assert.equal(play.height,orders.height,label);
+  assert.match(await page.textContent('#play-label'), /^Level \d+$/);
   assert.ok(Math.abs(play.left + play.right - orders.left - orders.right) < 2, label);
   assert.ok(play.bottom < orders.top && data.logo.bottom < data.rug.top, label);
   assert.ok(settings.right < data.rug.left && daily.left > data.rug.right, label);
   assert.ok(settings.top === daily.top && daily.top > data.rug.top && daily.bottom < data.rug.bottom, label);
   if (height > width) {
-    assert.ok(data.rug.bottom < play.top && play.width >= width * .68, label);
+    assert.ok(data.rug.bottom < play.top && play.width <= width * .55, label);
     assert.ok(data.logo.top >= top, label);
   } else {
     assert.ok(data.rug.right < play.left, label);
@@ -78,6 +81,13 @@ async function checkDialogs(page, [width,height,top=0,bottom=0,left=0,right=0]) 
   for (const [button,id,close] of [['settings','settings','settings-close'],['daily','gift','gift-close'],['orders','gallery','btn-close-gallery']]) {
     await page.click('#'+button);
     await check(id);
+    if (id === 'gallery') {
+      const grid = page.locator('#rug-card-list');
+      assert.equal(await grid.locator('button').count(), PRESET_ORDER.length);
+      assert.ok(await grid.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
+      assert.equal(await grid.locator('.is-current').textContent(), '12');
+      assert.equal(await grid.locator('.level-stars').count(), PRESET_ORDER.length - 1);
+    }
     await page.click('#'+close);
   }
   await page.click('#play');
@@ -124,13 +134,35 @@ async function checkDialogs(page, [width,height,top=0,bottom=0,left=0,right=0]) 
     assert.equal(await page.locator('#daily.ready').count(), 0);
     await page.click('#gift-close');
     await page.click('#orders');
-    await page.click('#btn-close-gallery');
+    assert.equal(await page.locator('.level-tile:disabled').count(), PRESET_ORDER.length - 1);
+    await page.click('.level-tile.is-current');
+    const toolStyles = await page.locator('.tool-row button').evaluateAll(buttons => buttons.map(button => {
+      const style = getComputedStyle(button);
+      const badge = getComputedStyle(button.querySelector('b'));
+      return [style.backgroundColor, style.borderColor, style.boxShadow, badge.backgroundColor, badge.color];
+    }));
+    assert.equal(toolStyles.length, 4);
+    for (const style of toolStyles) assert.deepEqual(style, toolStyles[0]);
+    assert.equal(await page.locator('.tool-row [title]').count(), 0);
+    assert.equal(await page.locator('.tool-guide [role="img"]').count(),4);
+    const counts = () => page.locator('.tool-row button b').allTextContents();
+    assert.deepEqual(await counts(), ['3','3','2','3']);
+    for (const id of ['hint','hint','rotate','btn-rescue','boost','boost']) await page.click('#' + id);
+    assert.deepEqual(await counts(), ['2','2','1','3']);
+    await page.click('#pause');
+    await page.click('#go-home');
+    assert.equal(await page.textContent('#play-label'), 'Level 1');
+    await page.click('#play');
+    assert.deepEqual(await counts(), ['2','2','1','3']);
+    await page.click('#pause');
+    await page.click('#btn-restart');
+    assert.deepEqual(await counts(), ['3','3','2','3']);
     await page.evaluate(ids => localStorage.setItem('rugwash_profile_v3', JSON.stringify({
       records: Object.fromEntries(ids.map(id => [id, { stars:3 }])), boosts:15
     })), PRESET_ORDER.slice(0, -1));
     await page.reload();
     for (const id of ['play','pause','go-home']) await page.click('#' + id);
-    assert.match(await page.textContent('#play-label'), /Resume.*12/);
+    assert.equal(await page.textContent('#play-label'), 'Level 12');
     for (const screen of screens) await checkHome(page, ...screen);
     for (const screen of [screens[0],screens[1],screens[2],screens[5]]) await checkDialogs(page,screen);
     assert.deepEqual(errors, []);

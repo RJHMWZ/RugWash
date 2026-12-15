@@ -80,6 +80,39 @@ test('debris counts the first hit, independent of the clean percentage', () => {
   assert.equal(Engine.crossWash(s, 5, 0).finalRinseReady, true);
 });
 
+test('rotation preserves empty slots and only spends a charge on playable changes', () => {
+  const s = Engine.createGameState('persian');
+  s.tray[1] = null;
+  assert.ok(Engine.rotateTray(s));
+  assert.equal(s.tray[0].cols, 1);
+  assert.equal(s.tray[0].rows, 3);
+  assert.equal(s.tray[1], null);
+  assert.equal(s.rotations, 2);
+  s.board.forEach(row => row.fill({}));
+  for (let i = 0; i < 3; i++) s.board[i][0] = null;
+  assert.ok(Engine.hasAnyValidMove(s));
+  assert.equal(Engine.rotateTray(s), false);
+  assert.equal(s.rotations, 2);
+  assert.ok(Engine.hasAnyValidMove(s));
+});
+
+test('refresh charges run out but rescue remains free', () => {
+  const s = Engine.createGameState('persian', {seed:42});
+  for (const remaining of [1,0]) {
+    assert.ok(Engine.refreshTray(s));
+    assert.equal(s.refreshes, remaining);
+    assert.ok(Engine.hasAnyValidMove(s));
+  }
+  assert.equal(Engine.refreshTray(s), false);
+  s.board.forEach(row => row.fill({}));
+  s.board[0][0] = null;
+  s.tray.fill(null);
+  s.needsRescue = true;
+  assert.ok(Engine.refreshTray(s));
+  assert.equal(s.refreshes, 0);
+  assert.ok(Engine.hasAnyValidMove(s));
+});
+
 test('a blocked tray can always be rescued even with only isolated cells', () => {
   const s = Engine.createGameState('moss');
   s.board = s.board.map((row, r) => row.map((_, c) => r === c ? null : {}));

@@ -47,11 +47,7 @@ export function createLobby(find, listen, preview, enter) {
         '%;width:' + size + '%;height:' + size + '%;transform:rotate(' + i * 71 + 'deg)';
       find('suds').append(foam);
     }
-    for (const [x, y, w] of [[6,21,7],[13,16,3],[82,19,6],[88,37,9],[4,47,4],[6,84,10],[84,84,6],[80,91,3]]) {
-      const bubble = document.createElement('i');
-      bubble.style.cssText = 'left:' + x + '%;top:' + y + '%;width:' + w + '%;animation-delay:-' + x/16 + 's';
-      find('bubbles').append(bubble);
-    }
+    home.style.setProperty('--floor', 'url("' + url('homeFloor') + '")');
   }
 
   function rewards(granted = 0) {
@@ -69,24 +65,37 @@ export function createLobby(find, listen, preview, enter) {
     find('claim').textContent = ready ? 'Claim ×' + GIFTS[index] : 'Done';
   }
 
+  function selectedLevel() {
+    return resumeId || nextOrder(profile) || levels[0];
+  }
+
   function orders() {
     const list = find('rug-card-list');
+    const selected = selectedLevel();
     list.replaceChildren();
     levels.forEach(id => {
       const preset = Engine.PRESETS[id];
       const record = profile.records[id];
-      const current = (resumeId || nextOrder(profile)) === id;
+      const current = selected === id;
       const button = document.createElement('button');
       button.disabled = !ready || !unlocked(profile, id);
       button.dataset.order = id;
-      button.className = 'rug-order-card' + (current ? ' is-current' : '') + (record ? ' is-done' : '');
-      const tag = resumeId === id ? 'Resume' : record ? '★'.repeat(record.stars) : button.disabled ? 'Locked' : 'Play';
-      const thumb = url('rug_' + preset.rug + '_front_' + (record ? 'clean' : 'dirty'));
-      button.innerHTML = '<img class="rug-order-thumb" alt="" src="' + thumb + '">' +
-        '<span class="rug-order-info"><span class="rug-order-top"><span class="rug-order-lvl">' +
-        preset.levelNum + '</span><span class="rug-order-name">' + preset.name + '</span></span>' +
-        '<span class="rug-order-sub">' + preset.subtitle + (record?.best ? ' · Best ' + record.best : '') +
-        '</span></span><span class="rug-order-tag">' + tag + '</span>';
+      button.className = 'level-tile';
+      button.classList.toggle('is-current', current);
+      if (current) button.setAttribute('aria-current', 'step');
+      const status = button.disabled ? 'Locked' : record ? record.stars + ' stars' : '';
+      button.setAttribute('aria-label', ['Level ' + preset.levelNum, preset.name, status].filter(Boolean).join(', '));
+      button.textContent = preset.levelNum;
+      if (button.disabled) {
+        button.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 20 20" aria-hidden="true">' +
+          '<path d="M6 9V6a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2.5"/>' +
+          '<rect x="3" y="8" width="14" height="11" rx="3" fill="currentColor"/></svg>');
+      } else if (record) {
+        const stars = document.createElement('span');
+        stars.className = 'level-stars';
+        stars.textContent = '★'.repeat(record.stars);
+        button.append(stars);
+      }
       list.append(button);
     });
     gallery.hidden = false;
@@ -96,15 +105,14 @@ export function createLobby(find, listen, preview, enter) {
   function show(resume) {
     resumeId = resume;
     home.hidden = false;
-    const preset = Engine.PRESETS[resumeId || nextOrder(profile) || levels[0]];
+    const preset = Engine.PRESETS[selectedLevel()];
     for (const variant of ['clean', 'dirty'])
       find('hero-' + variant).src = url('rug_' + preset.rug + '_front_' + variant);
     play.disabled = !ready;
     find('orders').disabled = !ready;
-    const complete = !resumeId && !nextOrder(profile);
-    const label = complete ? 'Replay' : (resumeId ? 'Resume · ' : 'Play · ') + 'Level ' + preset.levelNum;
+    const label = 'Level ' + preset.levelNum;
     find('play-label').textContent = ready ? label : 'Loading…';
-    play.setAttribute('aria-label', complete ? label : (resumeId ? 'Resume ' : 'Play ') + preset.name);
+    play.setAttribute('aria-label', label + ', ' + preset.name);
     rewards();
   }
 
@@ -115,11 +123,7 @@ export function createLobby(find, listen, preview, enter) {
     enter(id, id === resumeId);
   }
 
-  listen(play, 'click', () => {
-    const id = resumeId || nextOrder(profile);
-    if (id) start(id);
-    else orders();
-  });
+  listen(play, 'click', () => start(selectedLevel()));
   listen(find('orders'), 'click', orders);
   listen(find('rug-card-list'), 'click', e => {
     const button = e.target.closest('button');
