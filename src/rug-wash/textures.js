@@ -165,11 +165,39 @@ export default (function () {
   }
 
   // Front Clean Rug (uses external .webp asset if dropped into ./assets/, else seamless procedural heirloom rug)
-  function createRugCanvas(presetId, size) {
+  function createRugCanvas(presetId, size, level, restored = false) {
     const S = size || 1024;
     const canvas = createCanvas(S, S);
     const ctx = canvas.getContext('2d');
 
+    const sheet = getAsset('oddRugs');
+    if (sheet && level >= 1) {
+      const w = sheet.naturalWidth / 4, h = sheet.naturalHeight / 3;
+      const n = (level - 1) % 12;
+      const cycle = Math.floor((level - 1) / 12);
+      if (restored || cycle) ctx.filter = 'hue-rotate(' + (cycle * 83) + 'deg) saturate(' +
+        ((cycle ? 115 : 100) + (restored ? 16 : 0)) + '%) brightness(' + (restored ? 106 : 100) + '%)';
+      ctx.drawImage(sheet, (n%4)*w+5, Math.floor(n/4)*h+5, w-10,h-10,0,0,S,S);
+      if (restored) {
+        ctx.filter = 'none';
+        // Short curved highlights follow the nap of freshly lifted wool.
+        const rng = makeRng(601 + level);
+        ctx.lineCap = 'round';
+        ctx.lineWidth = S / 650;
+        ctx.strokeStyle = '#fff7e739';
+        for (let band=0;band<48;band++) {
+          ctx.beginPath();
+          for (let i=0;i<160;i++) {
+            const x = rng()*S, y = (band+rng())*S/48;
+            const lean = Math.sin(x*.017 + y*.008) * S/260;
+            ctx.moveTo(x,y);
+            ctx.quadraticCurveTo(x+lean,y-S/270,x+lean+S/500,y-S/210);
+          }
+          ctx.stroke();
+        }
+      }
+      return canvas;
+    }
     const imgAsset = getAsset('rug_' + presetId + '_front_clean');
     if (imgAsset) {
       ctx.save();
@@ -1020,6 +1048,16 @@ export default (function () {
     const canvas = createCanvas(w, h);
     const ctx = canvas.getContext('2d');
 
+    const lab = getAsset('homeFloor');
+    if (lab) {
+      // Take just the tiled center so the props stay on the menu.
+      const crop = Math.min(lab.naturalWidth,lab.naturalHeight*.5);
+      const scale = crop / Math.max(w,h);
+      ctx.drawImage(lab,(lab.naturalWidth-w*scale)/2,(lab.naturalHeight-h*scale)/2,w*scale,h*scale,0,0,w,h);
+      ctx.fillStyle = '#170d4c59';
+      ctx.fillRect(0,0,w,h);
+      return canvas;
+    }
     const extBg = getAsset('bgPatio');
     if (extBg) {
       // Cool the wash bay without tinting the revealed carpet.
@@ -1122,6 +1160,160 @@ export default (function () {
     }
 
     return { puffs: puffs, centers: centers, cols: maxC - minC + 1, rows: maxR - minR + 1, minR: minR, minC: minC };
+  }
+
+  // One shared highlight/shadow sprite. Each cell keeps its own bubble clocks
+  // even when a clear splits one blanket of suds into several smaller pieces.
+  let soapBubble;
+  function bubbleSprite() {
+    if (soapBubble) return soapBubble;
+    soapBubble = createCanvas(64,64);
+    const g = soapBubble.getContext('2d');
+    const film = g.createRadialGradient(25,20,2,32,31,27);
+    film.addColorStop(0,'#fffffffa');
+    film.addColorStop(.42,'#f6ffffc0');
+    film.addColorStop(.76,'#b8edf49c');
+    film.addColorStop(.96,'#649fb3bc');
+    film.addColorStop(1,'#9fd7e2dc');
+    g.beginPath();
+    g.arc(32,31,26,0,Math.PI*2);
+    g.fillStyle = film;
+    g.shadowColor = '#16445666';
+    g.shadowBlur = 3;
+    g.shadowOffsetY = 3;
+    g.fill();
+    g.shadowColor = 'transparent';
+    g.lineWidth = 3;
+    g.strokeStyle = '#ffffffed';
+    g.stroke();
+    g.lineCap = 'round';
+    g.beginPath();
+    g.arc(32,31,18,3.56,4.58);
+    g.lineWidth = 7;
+    g.stroke();
+    g.beginPath();
+    g.arc(32,31,21,.38,1.49);
+    g.lineWidth = 4;
+    g.strokeStyle = '#ffedfaff';
+    g.stroke();
+    return soapBubble;
+  }
+
+  // Only exposed edges swell. Interior seams stay fused as the board fills.
+  function foamEdges(centers, seed, cell) {
+    const occupied = new Set(centers.map(p => p.origR * 32 + p.origC));
+    const edges = [];
+    for (const {cx,cy,origR,origC} of centers) {
+      const index = origR * 32 + origC;
+      const random = makeRng(seed + index * 607);
+      for (const [dx,dy] of [[0,-1],[1,0],[0,1],[-1,0]]) {
+        const phase = random() * 2 * Math.PI;
+        if (occupied.has(index + dy * 32 + dx)) continue;
+        const offset = Math.cos(phase) * .22;
+        edges.push({x:cx + cell * (.39 * dx + offset * dy),
+          y:cy + cell * (.39 * dy - offset * dx), phase});
+      }
+    }
+    return edges;
+  }
+
+  function drawEdges(ctx, sprite, x, y, cell, time) {
+    ctx.fillStyle = '#f5fcfc';
+    ctx.beginPath();
+    for (const edge of sprite.edges) {
+      const r = cell * (.15 + .074 * Math.sin(time * 3.6 + edge.phase) +
+        .024 * Math.sin(time * 5.1 - edge.phase));
+      ctx.moveTo(x + edge.x + r, y + edge.y);
+      ctx.arc(x + edge.x, y + edge.y, r, 0, Math.PI * 2);
+    }
+    ctx.fill();
+  }
+
+  function foamBubbles(centers, seed, cell) {
+    const bubbles = [];
+    for (const {cx,cy,origR,origC} of centers) {
+      const random = makeRng(seed + origR * 719 + origC * 433);
+      const angle = random() * 2 * Math.PI;
+      for (let i = 0; i < 3; i++) {
+        const a = angle + i * 2.1;
+        const distance = cell * [.16,.42,.32][i];
+        bubbles.push({
+          x:cx + Math.cos(a) * distance, y:cy + Math.sin(a) * distance,
+          size:cell * (.38 - i * .07 + random() * .1),
+          phase:random(), period:1.45 + random() * 1.75, angle:a
+        });
+      }
+    }
+    return bubbles;
+  }
+
+  function drawBubbles(ctx, bubbles, x, y, time) {
+    const sprite = bubbleSprite();
+    const alpha = ctx.globalAlpha;
+    for (const b of bubbles) {
+      const t = (time / b.period + b.phase) % 1;
+      if (t > .9) continue;
+      const progress = Math.min(t / .78, 1);
+      const cx = x + b.x + Math.sin(progress * 4 + b.angle) * b.size * .13;
+      const cy = y + b.y + (.42 - progress) * b.size * .52;
+      if (t < .78) {
+        // Inflate slowly, then stretch just before the film breaks.
+        const size = b.size * (1 - (1 - progress) ** 3 + .09 * progress ** 8);
+        ctx.drawImage(sprite, cx - size / 2, cy - size / 2, size, size);
+      } else {
+        const pop = (t - .78) / .12;
+        ctx.globalAlpha = alpha * (1 - pop) ** 2;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = b.size * .11;
+        ctx.beginPath();
+        ctx.arc(cx, cy, b.size * (.43 + pop * .29), 0, 2 * Math.PI);
+        ctx.stroke();
+        const size = b.size * .31;
+        for (let i = 0; i < 3; i++) {
+          const a = b.angle + i * 2.094;
+          const d = b.size * (.42 + pop * .62);
+          ctx.drawImage(sprite, cx + Math.cos(a) * d - size/2, cy + Math.sin(a) * d - size/2, size, size);
+        }
+        ctx.globalAlpha = alpha;
+      }
+    }
+  }
+
+  // The narrow canvas moves with the brush via the same CSS transform.
+  function createHomeFoam(canvas, visible) {
+    const ctx = canvas.getContext('2d');
+    const size = canvas.height;
+    const clumps = Array.from({length:34}, (_, i) => {
+      const width = 9 + i * 7 % 11;
+      return {
+        cx:(61 - i * .68 + i * 5 % 9 + width / 2 - 35) * size / 100,
+        cy:(i * 3.1 - 7 + width / 2) * size / 100,
+        diameter:width * size / 100, angle:i * 71 * Math.PI / 180,
+        origR:i, origC:0
+      };
+    });
+    const bubbles = foamBubbles(clumps.filter((_,i) => i % 3 === 1), 913, size * .13);
+    let last = -Infinity;
+    let still = false;
+    return (ts, reduced) => {
+      if ((reduced && still) || ts - last < 1000 / 30 || !visible()) return;
+      const image = getAsset('foamSuds');
+      if (!image) return;
+      last = ts;
+      still = reduced;
+      const time = ts / 1000;
+      ctx.clearRect(0,0,canvas.width,size);
+      for (const puff of clumps) {
+        const wave = reduced ? 0 : Math.sin(time * 3.6 + puff.angle);
+        const diameter = puff.diameter * (1 + .11 * wave);
+        ctx.save();
+        ctx.translate(puff.cx + wave * size * .008, puff.cy);
+        ctx.rotate(puff.angle + .09 * wave);
+        ctx.drawImage(image, -diameter / 2, -diameter / 2, diameter, diameter);
+        ctx.restore();
+      }
+      if (!reduced) drawBubbles(ctx, bubbles, 0, 0, time);
+    };
   }
 
   function getFoamSprite(cells, cellSize, seed, boardLocked, soapTint) {
@@ -1299,7 +1491,11 @@ export default (function () {
     }
     ctx.restore();
 
-    const result = { canvas: canvas, pad: pad, minR: geom.minR, minC: geom.minC, cols: geom.cols, rows: geom.rows };
+    const result = {
+      canvas, pad, minR:geom.minR, minC:geom.minC, cols:geom.cols, rows:geom.rows,
+      edges:foamEdges(geom.centers, seed, cellSize),
+      bubbles:foamBubbles(geom.centers, seed, cellSize)
+    };
     if (foamSpriteCache.size > 90) foamSpriteCache.clear();
     foamSpriteCache.set(key, result);
     return result;
@@ -1323,7 +1519,9 @@ export default (function () {
       ctx.scale(sx, sy);
       ctx.translate(-cx, -cy);
     }
+    if (opts.foamTime != null) drawEdges(ctx, sprite, x + sprite.pad, y + sprite.pad, cellSize, opts.foamTime);
     ctx.drawImage(sprite.canvas, x, y);
+    if (opts.foamTime != null) drawBubbles(ctx, sprite.bubbles, x + sprite.pad, y + sprite.pad, opts.foamTime);
     ctx.restore();
   }
 
@@ -2165,29 +2363,137 @@ export default (function () {
     ctx.restore();
   }
 
-  // Draw a photorealistic stubborn debris item (crushed can / wet leaves / twigs & pinecone) embedded in mud or flying!
-  // Cache a cream rim on removable objects so printed details stay distinguishable.
-  const outlinedDebris = new Map();
-  function rimmedSprite(img) {
-    if (outlinedDebris.has(img)) return outlinedDebris.get(img);
-    const scale = 180 / Math.max(img.naturalWidth, img.naturalHeight);
-    const w = Math.round(img.naturalWidth*scale), h = Math.round(img.naturalHeight*scale);
-    const sprite = createCanvas(w+14,h+14);
-    const g = sprite.getContext('2d');
-    for (let i=0; i<12; i++) {
-      const a = i*Math.PI/6;
-      g.drawImage(img,7+6*Math.cos(a),7+6*Math.sin(a),w,h);
+  function drawImpact(ctx, x, y, cell, impact) {
+    const t = (impact.age - impact.delay) / .72;
+    const reach = impact.cross ? 5 : 3.6;
+    const r = cell * (t < 0 ? .34 - t*3 : .34 + reach * (1-(1-t)**2));
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.globalAlpha = t < 0 ? .7 : (1-t)**1.35;
+    ctx.strokeStyle = '#74faff';
+    ctx.lineWidth = cell * .18;
+    ctx.beginPath();
+    ctx.arc(0,0,r,0,Math.PI*2);
+    ctx.stroke();
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = cell * .065;
+    ctx.stroke();
+    if (t >= 0) {
+      const sprite = bubbleSprite();
+      for (let i=0; i<72; i++) {
+        const a = i * Math.PI / 36;
+        const d = r + cell * .18 * Math.sin(31*i);
+        const s = cell * (.23 + .16 * Math.cos(7*i));
+        ctx.drawImage(sprite,Math.cos(a)*d-s/2,Math.sin(a)*d-s/2,s,s);
+      }
+      if (impact.cross) {
+        ctx.fillStyle = '#fff';
+        for (let i=0;i<4;i++) {
+          ctx.rotate(Math.PI/2);
+          ctx.beginPath();
+          ctx.moveTo(r*1.35,0);
+          ctx.lineTo(.6*r,-cell*.12);
+          ctx.lineTo(.34*r,0);
+          ctx.lineTo(.6*r,cell*.12);
+          ctx.fill();
+        }
+      }
     }
-    g.globalCompositeOperation = 'source-in';
-    g.fillStyle = '#fff9d8';
-    g.fillRect(0,0,sprite.width,sprite.height);
-    g.globalCompositeOperation = 'source-over';
-    g.drawImage(img,7,7,w,h);
-    outlinedDebris.set(img,sprite);
-    return sprite;
+    ctx.restore();
   }
 
-  function drawDebrisItem(ctx, kind, cx, cy, size, rot, alpha, liftZ) {
+  // Glossy pockets of slime cling to stubborn debris and leave with it.
+  const gels = new Map();
+  function slimeSprite(theme) {
+    if (gels.has(theme)) return gels.get(theme);
+    const canvas = createCanvas(128,128);
+    const g = canvas.getContext('2d');
+    const colors = theme === 'wine' ? ['#ffb08a','#ef4179','#771046']
+      : theme === 'moss' ? ['#eaff80','#9db729','#45511a'] : ['#c6ff77','#50bc72','#12534f'];
+    const gel = g.createRadialGradient(49,36,4,64,64,60);
+    colors.forEach((color,i) => gel.addColorStop(i/2,color));
+    g.fillStyle = gel;
+    g.shadowColor = '#21102dcc';
+    g.shadowBlur = 7;
+    g.shadowOffsetY = 5;
+    g.beginPath();
+    g.moveTo(13,65);
+    g.bezierCurveTo(2,40,30,13,50,19);
+    g.bezierCurveTo(79,-4,89,31,102,32);
+    g.bezierCurveTo(129,35,102,65,115,79);
+    g.bezierCurveTo(123,108,78,99,66,111);
+    g.bezierCurveTo(43,128,40,95,24,98);
+    g.quadraticCurveTo(2,97,13,65);
+    g.fill();
+    g.shadowColor = 'transparent';
+    g.fillStyle = '#ffffffc9';
+    for (const [x,y,r] of [[31,32,10],[23,44,4],[75,19,6],[101,46,5],[48,101,4]]) {
+      g.beginPath();
+      g.ellipse(x,y,r,r*.44,-.55,0,Math.PI*2);
+      g.fill();
+    }
+    gels.set(theme,canvas);
+    return canvas;
+  }
+
+  function drawLivingDirt(ctx,item,x,y,cell,time,theme) {
+    const t = time + item.rot * 4;
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.rotate(item.rot + .08*Math.sin(3*t));
+    const size = cell * (1.13 + .08*Math.sin(t*3.4));
+    ctx.drawImage(slimeSprite(theme),-size/2,-cell*.56,size,cell*1.12);
+    if (item.bugs) {
+      // Stagger the beetles' excursions from under the crust.
+      for (let i=0;i<3;i++) {
+        const k = t*2.8+i*2.1;
+        ctx.save();
+        ctx.rotate(i*2.1 + .24*Math.sin(k));
+        ctx.translate(cell*(.38+.23*Math.sin(k)),0);
+        ctx.scale(cell/80,cell/80);
+        ctx.strokeStyle = '#27142a';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let j=-1;j<=1;j++) {
+          const dx = 3*Math.sin(7*k+j*2);
+          ctx.moveTo(j*5+dx,-11);
+          ctx.lineTo(j*4,0);
+          ctx.lineTo(j*5-dx,11);
+        }
+        ctx.stroke();
+        ctx.fillStyle = '#251326';
+        ctx.beginPath();
+        ctx.ellipse(0,0,10,7,0,0,Math.PI*2);
+        ctx.fill();
+        ctx.fillStyle = '#ff9950';
+        ctx.fillRect(-5,-5,7,3);
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+
+  // A lost googly eye, partly submerged until the brush throws it free.
+  function drawLostEye(ctx,x,y,size,rot,alpha,lift,time) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(x,y-lift*18);
+    ctx.scale(size/100,size/100);
+    ctx.rotate(rot*.35);
+    const blink = time ? Math.max(.12, 1 - Math.max(0,Math.sin(time*1.8+rot)-.97)*32) : 1;
+    ctx.scale(1,blink);
+    for (const [cx,cy,r,color] of [[0,4,42,'#371739'],[0,0,39,'#ffebad'],[0,-3,36,'#fffbea'],
+        [7*Math.sin(time*2+rot),0,26,'#5a2090'],[7*Math.sin(time*2+rot),0,19,'#1c1230'],[-6,-11,7,'white'],[8,7,3,'white']]) {
+      ctx.fillStyle=color;
+      ctx.beginPath();
+      ctx.arc(cx,cy,r,0,Math.PI*2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawDebrisItem(ctx, kind, cx, cy, size, rot, alpha, liftZ, time = 0) {
+    if (kind === 'lostEye') return drawLostEye(ctx,cx,cy,size,rot,alpha,liftZ,time);
     const img = getAsset(kind);
     if (!img) return;
     const lift = liftZ || 0;
@@ -2212,7 +2518,7 @@ export default (function () {
     // Debris sprite lifted slightly upward when airborne
     ctx.translate(cx, cy - lift * 18);
     ctx.rotate(rot || 0);
-    ctx.drawImage(rimmedSprite(img), -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+    ctx.drawImage(img, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
     ctx.restore();
   }
 
@@ -2225,8 +2531,9 @@ export default (function () {
     createSoakFilmCanvas: createSoakFilmCanvas,
     paintSpill, createMudLayers,
     createDeckCanvas: createDeckCanvas,
+    createHomeFoam,
     drawFoamPiece: drawFoamPiece,
-    drawDebrisItem: drawDebrisItem,
+    drawImpact, drawLivingDirt, drawDebrisItem,
     drawWetPile: drawWetPile,
     drawRunoff: drawRunoff,
     drawFinaleRunoff: drawFinaleRunoff,

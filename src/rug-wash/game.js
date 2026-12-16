@@ -8,9 +8,11 @@ import Assets from './assets';
 import Engine from './engine';
 import Tex from './textures';
 import Audio from './audio';
-import { createLobby } from './lobby';
+import { showToolAd, reviveUnit, showRewardedAd } from './rewarded';
+import { createLobby, displayScore } from './lobby';
+import { createLeaderboard } from './leaderboard';
 import { createDialogs } from './dialogs';
-import { finishOrder, nextOrder } from './profile';
+import { finishOrder, nextOrder, jumpToOrder, RUN_VERSION, WASH_GRID } from './profile';
 
 export function startRugWash(hud, surface, publish, signal) {
   const TEX_SIZE = 1024;
@@ -27,31 +29,45 @@ export function startRugWash(hud, surface, publish, signal) {
   const hint = find('hint');
   const rotate = find('rotate');
   let aiming = false;
+  let jetTarget;
   let suggestion = null;
   let delayed = null;
   const btnRestart = find('btn-restart');
   const btnRescue = find('btn-rescue');
+  const undo = find('undo');
+  let beforePlacement = null;
   const tools = hud.querySelector('.tool-row');
   const debrisIcon = find('debris-icon');
   debrisIcon.src = Laya.URL.formatURL(Assets.MANIFEST.debrisLeaves);
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let foamClock = 0;
   let guideTime = 0;
   let trayEffect = null;
+  let jetFlash = null;
+  const trayDuration = .82;
+  const jetDuration = .78;
+  const rewindDuration = .76;
   let rinseTransition = null;
-  const cleanPctEl = find('clean-pct');
+  const playStatus = find('play-status');
+  const levelLabel = find('level-label');
+  let moveWarning;
+  const movesBadge = find('moves');
+  const movesLeftEl = find('moves-left');
   const meterFillEl = find('meter-fill');
 
 
   const modalEl = find('complete-modal');
-  const baSliderEl = find('ba-slider');
-  const baRangeEl = find('ba-range');
-  const imgBeforeEl = find('img-before');
-  const imgAfterEl = find('img-after');
-  const statMovesEl = find('stat-moves');
-  const statScrubsEl = find('stat-scrubs');
-  const statWashersEl = find('stat-washers');
+  const ranks = find('rank-modal');
+  const board = createLeaderboard(find,listen,signal,(landed,tick) => {
+    if (previewMode) return;
+    if (landed) {
+      lobby.vibrate('heavy');
+      Audio.playRankLanding();
+    } else Audio.playRankTick(tick);
+  });
+  const failModal = find('fail-modal');
+  let failDelay = 0;
   const btnNextRug = find('btn-next-rug');
-  const btnReplayRug = find('btn-replay-rug');
 
   let state = null;
   let boardFoamSeed = 1001;
@@ -64,11 +80,10 @@ export function startRugWash(hud, surface, publish, signal) {
   let workingLightMud = null;
   let workingThickMud = null;
   let deckCanvas = null;
-  let beforeDataUrl = '';
 
   const previewParam = new URLSearchParams(window.location.search).get('preview');
   const previewMode = ['sweep', 'moss-sweep', 'wine-sweep', 'runoff', 'rotary', 'flip', 'flip2', 'rinse',
-    'washer', 'gallery', 'swap', 'finale', 'complete', 'moss', 'wine'].includes(previewParam) ? previewParam : null;
+    'washer', 'gallery', 'swap', 'finale', 'complete', 'rank', 'fail', 'moss', 'wine'].includes(previewParam) ? previewParam : null;
 
   let layout = {
     w: 400, h: 700, dpr: 1,
@@ -78,6 +93,7 @@ export function startRugWash(hud, surface, publish, signal) {
   };
 
   let drag = null;
+  let returning = null;
   let activeWipes = [];
   let queuedWipes = [];
   let activeRotaryRelays = []; // 2A: slide-in -> spin -> slide-out -> trigger squeegee relay
@@ -90,12 +106,259 @@ export function startRugWash(hud, surface, publish, signal) {
   let activeRugSwap = null;    // Carpet roll-up exit -> new dirty carpet unroll entrance!
   const dialogs = createDialogs(signal);
   const lobby = createLobby(find, listen, previewMode, dialogs, (id, resume) => {
-    if (!resume) startNewGame(id);
+    if (!resume) startNewGame(id, profile.run?.state.presetId === id ? profile.run : null);
     else updateHud();
     lastTs = performance.now();
     playing = true;
   });
-  const profile = lobby.profile;
+  let profile = lobby.profile;
+  const simulating = () => profile !== lobby.profile;
+  function saveGame() {
+    if (!simulating()) lobby.save();
+  }
+  const debugModal = find('debug-modal');
+  const debugGame = find('debug-game');
+  const levels = Engine.PRESET_ORDER;
+  let selected = 0;
+  const autoPlaySpeed = 1.15;
+  let pilot = null;
+  let adPending = false;
+  let reviveAd = '';
+  let lesson = null;
+  // Called after finishOrder advances the saved cursor, including replays of 39 → 40.
+  const nextLevel = () => profile.currentOrder
+    ? (profile.currentOrder === currentPreset ? undefined : profile.currentOrder)
+    : nextOrder(profile);
+
+  function stopPilot() {
+    if (!pilot) return;
+    pilot = null;
+    if (drag?.pointerId === -1) drag = null;
+    if (activeFinaleWash?.pointerId === -1) releaseSpray();
+    debugGame.classList.remove('running');
+    debugGame.setAttribute('aria-label', 'Debug');
+  }
+
+  function returnHome(resume) {
+    stopPilot();
+    if (simulating()) {
+      setSimulation(false);
+      resetMoveEffects();
+      playing = false;
+      state = null;
+      resume = undefined;
+    }
+    lobby.show(resume);
+  }
+
+  function selectDebugLevel(index) {
+    selected = (index + levels.length) % levels.length;
+    find('debug-level').textContent = 'Level ' + (selected + 1);
+    find('debug-start').textContent = home.hidden && currentPreset === levels[selected] ? 'Restart' : 'Play level';
+  }
+
+  function openDebug() {
+    if (adPending || (home.hidden && state && Engine.outOfMoves(state))) return;
+    Audio.silence();
+    Audio.playUI();
+    if (pilot) return stopPilot();
+    drag = suggestion = null;
+    aiming = false;
+    releaseSpray();
+    if (state) updateHud();
+    selectDebugLevel(home.hidden ? state.levelNum - 1 : levels.indexOf(lobby.selectedLevel()));
+    confirmReset(false);
+    dialogs.open(debugModal);
+  }
+
+  function confirmReset(confirming) {
+    find('debug-title').textContent = confirming ? 'Reset data?' : 'Debug';
+    find('debug-options').hidden = confirming;
+    find('debug-confirm').hidden = !confirming;
+    find('debug-reset-error').hidden = true;
+    debugModal.querySelector('.modal-card').scrollTop = 0;
+  }
+
+  listen(find('debug-reset'), 'click', () => {
+    confirmReset(true);
+    find('debug-cancel').focus();
+  });
+  listen(find('debug-cancel'), 'click', () => {
+    confirmReset(false);
+    find('debug-reset').focus();
+  });
+  listen(find('debug-erase'), 'click', () => {
+    if (debugModal.hasAttribute('data-closing')) return;
+    if (!lobby.reset()) {
+      find('debug-reset-error').hidden = false;
+      return;
+    }
+    // Discard the live board before pagehide or a pending wash can save it again.
+    playing = false;
+    resetMoveEffects();
+    delayed = rinseTransition = beforePlacement = returning = trayEffect = null;
+    state = null;
+    find('debug-continue').checked = false;
+    returnHome();
+    dialogs.close(debugModal);
+  });
+
+  function setSimulation(enabled) {
+    // Keep the real run and records intact, including when testing Next or Revive.
+    profile = enabled ? {...lobby.profile, records:{...lobby.profile.records}, run:null} : lobby.profile;
+    debugGame.classList.toggle('testing',enabled);
+    debugGame.setAttribute('aria-label',enabled ? 'Back to debug' : 'Debug');
+  }
+
+  function backToDebug() {
+    const index = levels.indexOf(currentPreset);
+    returnHome();
+    openDebug();
+    selectDebugLevel(index);
+  }
+
+  function simulate(scenario, stars) {
+    Audio.unlock();
+    dialogs.close(debugModal, () => {
+      setSimulation(true);
+      const id = levels[selected];
+      jumpToOrder(profile,id);
+      home.hidden = true;
+      startNewGame(id);
+      playing = true;
+      lastTs = performance.now();
+      if (scenario === 'win') {
+        state.moveCount = preset().par + Number(stars < 3);
+        state.boostsUsed = Number(stars === 1);
+        if (Engine.triggerFinalRinse(state).phase === 'flip_to_back') {
+          Engine.flipToBackSide(state);
+          Engine.triggerFinalRinse(state);
+        }
+        for (const layer of [workingLightMud,workingThickMud,workingSoakFilm]) {
+          layer.getContext('2d').clearRect(0,0,TEX_SIZE,TEX_SIZE);
+        }
+        debrisMap.clear();
+        tools.hidden = true;
+        computeLayout();
+        updateHud();
+        render(lastTs / 1000);
+        showCompletionModal();
+        return;
+      }
+      if (scenario === 'blocked') {
+        // Isolated gaps leave room for revival, but no adjacent cells fit a domino.
+        state.board = state.board.map((row,r) => row.map((_,c) =>
+          r === c ? null : {pieceId:'test-'+r, seed:r+1, placedAt:0}));
+        state.tray = state.tray.map(piece => piece.cells.length > 1 ? piece :
+          {...piece,shapeId:'domH',cells:[[0,0],[0,1]],rows:1,cols:2});
+        state.moveCount = 1;
+      } else {
+        state.moveCount = state.moveLimit - Number(scenario === 'last');
+      }
+      // Let the normal game loop detect defeat and run the revive/replay flow.
+      updateHud();
+    });
+  }
+
+  function runDebug(mode) {
+    Audio.unlock();
+    dialogs.close(debugModal, () => {
+      jumpToOrder(profile, levels[selected]);
+      const fresh = !home.hidden || currentPreset !== levels[selected] || mode === 'restart';
+      home.hidden = true;
+      if (fresh) {
+        const saved = mode !== 'restart' && profile.run?.state.presetId === levels[selected] ? profile.run : null;
+        startNewGame(levels[selected], saved);
+      }
+      playing = true;
+      lastTs = performance.now();
+      if (mode === 'refill') {
+        profile.hints = profile.rotations = profile.refreshes = profile.undos = profile.boosts = 9;
+        updateHud();
+      }
+      saveGame();
+      if (mode === 'auto') {
+        pilot = { chain:find('debug-continue').checked, wait:1.25, rinse:0, result:0,
+          reverseTies:state.levelNum > 3 && Math.random() < .5 };
+        debugGame.classList.add('running');
+        debugGame.setAttribute('aria-label', 'Stop auto play');
+      }
+    });
+  }
+
+  listen(find('debug-toggle'), 'click', openDebug);
+  listen(debugGame, 'click', () => simulating() ? backToDebug() : openDebug());
+  for (const scenario of ['empty','blocked','last']) {
+    listen(find('debug-' + scenario),'click',() => simulate(scenario));
+  }
+  for (const stars of [1,2,3]) {
+    listen(find('debug-win' + stars),'click',() => simulate('win',stars));
+  }
+  listen(find('debug-close'), 'click', () => dialogs.close(debugModal));
+  listen(find('debug-prev'), 'click', () => selectDebugLevel(selected - 1));
+  listen(find('debug-next'), 'click', () => selectDebugLevel(selected + 1));
+  listen(find('debug-start'), 'click', () => runDebug('restart'));
+  listen(find('debug-refill'), 'click', () => runDebug('refill'));
+  listen(find('debug-auto'), 'click', () => runDebug('auto'));
+  listen(modalEl, 'pointerdown', stopPilot);
+  for (const button of [boost, hint, rotate, btnRescue, undo, btnNextRug]) {
+    listen(button, 'click', stopPilot);
+  }
+
+  function playStep(dt) {
+    if (activeFlip || activeRugSwap || activeFinalRinse || delayed || rinseTransition ||
+        activeWipes.length || queuedWipes.length || activeRotaryRelays.length ||
+        activeWashers.length || pendingRinseDelay !== null || trayEffect) return;
+
+    const fw = activeFinaleWash;
+    if (fw) {
+      if (fw.finishing || (pilot.wait -= dt) > 0) return;
+      // Sweep across six overlapping lanes. Slow down at the edges to turn.
+      const t = pilot.rinse;
+      pilot.rinse += dt / 1.3;
+      const lane = Math.floor(t) % 6;
+      const turn = Math.min(1, (t % 1) / .82);
+      const x = .5 - .46 * Math.cos((lane + turn) * Math.PI);
+      const y = (lane + .5 + Math.max(0, (t % 1 - .82) / .18)) / 6;
+      fw.targetX = layout.rugX + x * layout.rugSize;
+      fw.targetY = layout.rugY + Math.min(.96,y) * layout.rugSize;
+      if (!fw.holding) {
+        fw.started = fw.holding = true;
+        fw.pointerId = -1;
+        fw.x = fw.targetX;
+        fw.y = fw.targetY;
+      }
+      return;
+    }
+    pilot.rinse = 0;
+    if (!drag) {
+      if (!canAssist() || (pilot.wait -= dt) > 0) return;
+      const move = Engine.hint(state,pilot.reverseTies);
+      if (!move) return stopPilot();
+      drag = { pointerId:-1, slotIdx:move.slot, piece:state.tray[move.slot],
+        move, age:0, duration:.85 + Math.random() * .45, liftY:0 };
+      Audio.playPickup();
+    }
+    const d = drag;
+    const slot = layout.slots[d.slotIdx];
+    const t = Math.min(1, (d.age += dt) / d.duration);
+    const u = t * t * (3 - 2 * t);
+    const arc = Math.sin(t * Math.PI) * layout.cell;
+    const x = layout.rugX + (d.move.c + d.piece.cols / 2) * layout.cell;
+    const y = layout.rugY + (d.move.r + d.piece.rows / 2) * layout.cell;
+    const pickup = Math.min(.72, slot.w * .72 / (d.piece.cols * layout.cell),
+      slot.h * .66 / (d.piece.rows * layout.cell));
+    d.scale = pickup + (1 - pickup) * u;
+    d.pieceCx = slot.cx + (x - slot.cx) * u + (1 - d.slotIdx) * arc * .28;
+    d.pieceCy = slot.cy + (y - slot.cy) * u - arc * .54;
+    computeDragSnap(d);
+    if (d.age >= d.duration + .24) {
+      finishDrag(d);
+      pilot.wait = .95 + Math.random() * .75;
+    }
+  }
+
+
   listen(window, 'storage', event => {
     if (!lobby.sync(event)) return;
     if (state && !state.completed) {
@@ -106,6 +369,8 @@ export function startRugWash(hud, surface, publish, signal) {
   const preset = () => Engine.PRESETS[currentPreset];
   let placeAnims = new Map();  // pieceId -> { life, duration } squash & stretch
   let placeRipples = [];       // Expanding soft soapy wet rings on every foam drop
+  let clearBurst = null;
+  let impact = null;
   let revealFlashes = [];      // Luminous freshly-uncovered carpet cell flashes trailing the blade!
   let wetSheens = [];          // freshly cleaned wet highlight strips fading over 0.9s
   let patioPuddles = [];       // muddy runoff puddles splashed off rug edges onto stone patio
@@ -115,27 +380,6 @@ export function startRugWash(hud, surface, publish, signal) {
   let screenShake = 0;
   let lastTs = 0;
   let playing = false;
-
-  function composeSnapshotUrl(useFrontCleanOnly) {
-    const snap = document.createElement('canvas');
-    snap.width = 360;
-    snap.height = 360;
-    const sctx = snap.getContext('2d');
-    if (useFrontCleanOnly) {
-      sctx.drawImage(rugFrontCanvas, 0, 0, 360, 360);
-    } else {
-      sctx.drawImage(rugCanvas, 0, 0, 360, 360);
-      sctx.drawImage(workingLightMud, 0, 0, 360, 360);
-      sctx.drawImage(workingThickMud, 0, 0, 360, 360);
-    }
-    try {
-      return snap.toDataURL('image/jpeg', 0.86);
-    } catch (e) {
-      return useFrontCleanOnly && Assets.get('rug_' + preset().rug + '_front_clean')
-        ? Assets.MANIFEST['rug_' + preset().rug + '_front_clean']
-        : '';
-    }
-  }
 
   function currentMudTint() {
     const pal = Tex.RUG_PALETTES[preset().rug] || Tex.RUG_PALETTES.persian;
@@ -155,27 +399,52 @@ export function startRugWash(hud, surface, publish, signal) {
 
   function updateHud() {
     const goal = Engine.progress(state);
-    const busy = !!(state.completed || state.finalRinseReady || state.frontCompleted && state.side === 'front');
-    boost.disabled = busy || !profile.boosts;
+    displayScore(find('score-total'),profile.totalScore);
+    const busy = !Engine.canPlay(state);
     tools.classList.toggle('inactive', busy);
-    hint.disabled = busy || state.needsRescue || !state.hints;
-    rotate.disabled = busy || !state.rotations || !Engine.rotatedTray(state);
-    btnRescue.disabled = busy || (!state.needsRescue && !state.refreshes);
-    btnRescue.classList.toggle('free', state.needsRescue);
-    btnRescue.setAttribute('aria-label', state.needsRescue ? 'Free refresh' : 'Refresh foam');
-    find('hint-count').textContent = state.hints;
-    find('rotate-count').textContent = state.rotations;
-    find('refresh-count').textContent = state.needsRescue ? '∞' : state.refreshes;
+    const locked = busy || adPending;
+    boost.disabled = btnRescue.disabled = locked;
+    undo.disabled = locked || (profile.undos > 0 && !beforePlacement);
+    hint.disabled = locked;
+    rotate.disabled = locked || (profile.rotations > 0 && !Engine.rotatedTray(state));
     boost.setAttribute('aria-pressed', String(aiming));
-    boost.setAttribute('aria-label', aiming ? 'Cancel' : 'Cross wash');
-    find('boost-count').textContent = profile.boosts;
+    function badge(button, count, label) {
+      const tag = button.querySelector('b');
+      tag.classList.toggle('ad-badge', count === 0);
+      tag.textContent = count || '';
+      button.setAttribute('aria-label', count ? label : label + ' · Watch ad for one use');
+    }
+    badge(hint, profile.hints, 'Show a move');
+    badge(rotate, profile.rotations, 'Rotate foam clockwise');
+    badge(btnRescue, profile.refreshes, 'Refresh foam');
+    badge(undo, profile.undos, 'Undo last placement');
+    badge(boost, profile.boosts, aiming ? 'Cancel' : 'Cross wash');
+    lesson = !busy && state.levelNum <= 3 ? Engine.hint(state) : null;
     const debris = !activeFinaleWash && goal.unit === 'debris';
     const ratio = activeFinaleWash ? activeFinaleWash.ratio : goal.value / goal.target;
     const percent = Math.min(100, Math.floor(ratio * 100));
     debrisIcon.hidden = !debris;
     find('water').toggleAttribute('hidden', debris || !!activeFinaleWash);
     find('spray').toggleAttribute('hidden', !activeFinaleWash);
-    cleanPctEl.textContent = debris ? goal.value + '/' + goal.target : percent + '%';
+    if (state.moveCount > 0) playStatus.classList.add('started');
+    debugGame.hidden = aiming || !!activeFinaleWash;
+    const left = Engine.movesLeft(state);
+    const low = left <= 5 && !state.completed && !state.finalRinseReady;
+    playStatus.classList.toggle('low', low);
+    if (movesLeftEl.textContent !== String(left)) {
+      const previous = Number(movesLeftEl.textContent);
+      moveWarning?.cancel();
+      movesLeftEl.textContent = String(left);
+      if (low && (left < previous || previous === 0) && playStatus.classList.contains('started') && !reduceMotion.matches) {
+        moveWarning = movesBadge.animate?.([
+          { scale:'1', color:'#fff' },
+          { scale:'1.28', color:'#ff374d', offset:.36 },
+          { scale:'1', color:'#ff9199' }
+        ], { duration:440, delay:state.moveCount === 1 ? 360 : 0, easing:'ease-out' });
+      }
+    }
+    meterFillEl.parentElement.setAttribute('aria-valuetext',
+      debris ? goal.value + ' of ' + goal.target + ' debris removed' : percent + '%');
     meterFillEl.style.width = percent + '%';
     meterFillEl.parentElement.setAttribute('aria-valuenow', String(percent));
   }
@@ -194,14 +463,36 @@ export function startRugWash(hud, surface, publish, signal) {
     for (let r = 0; r < GRID; r++) {
       for (let c = 0; c < GRID; c++) {
         if (state.dirt[r][c] >= 2) {
-          // Mix leaves, twigs+pinecone, and crushed soda cans with natural angles
-          const kind = kinds[(idx + r * 2 + c) % kinds.length];
+          // Some slime pockets hide a loose eye or a small beetle colony.
+          const kind = idx % 7 === 1 ? 'lostEye' : kinds[(idx + r * 2 + c) % kinds.length];
           const rot = ((r * 1.7 + c * 2.3 + idx * 0.9) % (Math.PI * 2)) - Math.PI;
           const scale = kind === 'debrisCan' ? 0.88 : (kind === 'debrisLeaves' ? 0.98 : 0.96);
-          debrisMap.set(r + ',' + c, { kind: kind, rot: rot, scale: scale, removed: false });
+          debrisMap.set(r + ',' + c, { r,c,kind,rot,scale,bugs:idx % 4 === 2,removed:false });
           idx++;
         }
       }
+    }
+  }
+
+  // Keep the original front before any moves, rinse masks or flips modify its layers.
+  function captureResultRug() {
+    const clean = find('result-clean');
+    const dirty = find('result-dirty');
+    const size = dirty.width;
+    const g = dirty.getContext('2d');
+    clean.getContext('2d').drawImage(rugFrontCanvas,0,0,size,size);
+    for (const layer of [clean,workingSoakFilm,workingLightMud,workingThickMud]) {
+      g.drawImage(layer,0,0,size,size);
+    }
+    drawDebrisLayer(g,0,0,size/GRID,0);
+  }
+
+  function drawDebrisLayer(g,left,top,cell,time) {
+    for (const item of debrisMap.values()) {
+      if (item.removed) continue;
+      const x = left+(item.c+.5)*cell, y = top+(item.r+.5)*cell;
+      Tex.drawLivingDirt(g,item,x,y,cell,time,currentFluidTheme());
+      Tex.drawDebrisItem(g,item.kind,x,y,cell*item.scale*.82,item.rot,1,0,time);
     }
   }
 
@@ -215,7 +506,7 @@ export function startRugWash(hud, surface, publish, signal) {
     const cy = layout.rugY + (r + 0.5) * layout.cell;
     const ang = (pushAngle !== undefined ? pushAngle : (Math.random() * Math.PI * 2)) + (Math.random() - 0.5) * 0.55;
     const sp = (speed || 260) * (0.85 + Math.random() * 0.35);
-    Audio.playDebrisPop();
+    Audio.playDebrisPop(item.kind);
     spawnSpray(cx, cy, 5, 115, 0.85, ang, 1.35);
 
     // Gently thin the remaining 1-hit mud coat so clean rug colors subtly peek through after breaking the stubborn crust!
@@ -252,14 +543,8 @@ export function startRugWash(hud, surface, publish, signal) {
     });
   }
 
-  function startNewGame(presetId) {
-    currentPreset = presetId || currentPreset;
-    delayed = suggestion = rinseTransition = trayEffect = null;
-    tools.hidden = false;
-    aiming = false;
-    pause.hidden = true;
-    modalEl.hidden = true;
-    drag = null;
+  function resetMoveEffects() {
+    jetFlash = null;
     activeWipes = [];
     queuedWipes = [];
     activeRotaryRelays = [];
@@ -272,24 +557,97 @@ export function startRugWash(hud, surface, publish, signal) {
     activeRugSwap = null;
     placeAnims.clear();
     placeRipples = [];
+    impact = clearBurst = null;
     revealFlashes = [];
     wetSheens = [];
     patioPuddles = [];
     flyingDebris = [];
     particles = [];
     screenShake = 0;
+  }
 
-    state = Engine.createGameState(currentPreset, { seed: (Date.now() % 99991) + 11 });
-    boardFoamSeed = state.rngSeed;
-    rugFrontCanvas = Tex.createRugCanvas(preset().rug, TEX_SIZE);
+  // Keep the board and spent tools in the same storage write. Never serialize
+  // a half-flipped rug, a pointer, or a canvas. The preceding move can replay
+  // the transition if the host terminates the game in the middle of it.
+  function checkpoint() {
+    if (previewMode || simulating() || !state) return;
+    const wash = activeFinaleWash;
+    if (wash) {
+      const mask = wash.mask.join('');
+      if (profile.run?.wash?.stage === wash.stage && profile.run.wash.mask === mask) return;
+      profile.run = {
+        version:RUN_VERSION, seed:boardFoamSeed, state,
+        wash:{ stage:wash.stage, mask }
+      };
+    } else {
+      if (state.completed || (state.frontCompleted && state.side === 'front')) return;
+      profile.run = {
+        version:RUN_VERSION, seed:boardFoamSeed, state,
+        undo:beforePlacement, hint:!!suggestion, started:playStatus.classList.contains('started')
+      };
+    }
+    saveGame();
+  }
+
+  function startNewGame(presetId, saved = null) {
+    currentPreset = presetId || currentPreset;
+    delayed = suggestion = rinseTransition = trayEffect = null;
+    tools.hidden = false;
+    aiming = false;
+    pause.hidden = true;
+    board.cancel();
+    ranks.hidden = modalEl.hidden = failModal.hidden = true;
+    jetTarget = null;
+    failDelay = 0;
+    beforePlacement = null;
+    returning = drag = null;
+    resetMoveEffects();
+
+    state = Engine.createGameState(currentPreset);
+    moveWarning?.cancel();
+    playStatus.classList.remove('started');
+    levelLabel.textContent = 'Level ' + state.levelNum;
+    boardFoamSeed = saved?.seed ?? state.rngSeed;
+    rugFrontCanvas = Tex.createRugCanvas(preset().rug, TEX_SIZE, state.levelNum, true);
     rugBackCanvas = Tex.createRugBackCanvas(preset().rug, TEX_SIZE);
-    rugCanvas = rugFrontCanvas;
-    guideTime = 0;
+    state.rngSeed = boardFoamSeed;
     buildMudForCurrentSide();
-    beforeDataUrl = composeSnapshotUrl(false);
-
-    updateHud();
+    captureResultRug();
+    if (saved?.state.side === 'back') {
+      Engine.flipToBackSide(state);
+      state.rngSeed = saved.seed;
+      buildMudForCurrentSide();
+    }
+    rugCanvas = state.side === 'back' ? rugBackCanvas : rugFrontCanvas;
+    guideTime = 0;
+    if (pilot) pilot.reverseTies = state.levelNum > 3 && Math.random() < .5;
+    if (saved) {
+      movesLeftEl.textContent = String(Engine.movesLeft(saved.state));
+      const initialDirt = state.dirt;
+      state = saved.state;
+      beforePlacement = saved.undo ?? null;
+      if (saved.started) playStatus.classList.add('started');
+      if (saved.hint) suggestion = Engine.hint(state);
+      if (saved.wash) {
+        tools.hidden = true;
+        rugCanvas = saved.wash.stage === 'front' ? rugFrontCanvas : rugBackCanvas;
+        for (const layer of [workingLightMud,workingThickMud]) layer.getContext('2d').clearRect(0,0,TEX_SIZE,TEX_SIZE);
+        debrisMap.clear();
+      } else {
+        const cleaned = [];
+        state.dirt.forEach((row,r) => row.forEach((value,c) => {
+          if (value !== initialDirt[r][c]) cleaned.push([r,c]);
+        }));
+        reconcileMudWithState(cleaned);
+        if (state.finalRinseReady) pendingRinseDelay = 0;
+      }
+    }
     computeLayout();
+    if (saved?.wash) startFinalePowerWash(saved.wash.stage, saved.wash.mask);
+    else {
+      updateHud();
+      checkpoint();
+    }
   }
 
   function computeLayout() {
@@ -312,7 +670,7 @@ export function startRugWash(hud, surface, publish, signal) {
       fw.holding = false;
       fw.lastSprayX = fw.lastSprayY = fw.pointerId = null;
     }
-    drag = null;
+    returning = drag = null;
     layout = { ...next };
     if (rinseTransition) moveToRinse(0);
     canvas.width = Math.round(w * layout.dpr);
@@ -324,6 +682,7 @@ export function startRugWash(hud, surface, publish, signal) {
   const strokeTiming = { press: 0.16, push: 0.88, lift: 0.16, recovery: 0.46, dragPerLayer: 0.016 };
 
   function prepareStroke(w, result) {
+    const speed = comboSpeed(result.combo);
     const original = w.dirtSnapshot.slice();
     for (const change of result.dirtChanges) {
       original[w.type === 'row' ? change.c : change.r] = change.before;
@@ -333,7 +692,7 @@ export function startRugWash(hud, surface, publish, signal) {
     w.segments = original.map(function (depth) {
       const start = end;
       const collected = mud;
-      end += strokeTiming.push / GRID + depth * strokeTiming.dragPerLayer;
+      end += (strokeTiming.push / GRID + depth * strokeTiming.dragPerLayer) / speed;
       mud += depth;
       return { start, end, depth, collected };
     });
@@ -529,6 +888,10 @@ export function startRugWash(hud, surface, publish, signal) {
       stroke: singleResult ? wipe : null });
   }
 
+  function comboSpeed(combo) {
+    return 1 + .13 * Math.min(4, Math.max(0, combo - 1));
+  }
+
   function triggerMoveAnimations(res, pieceUid, originalFoam, gain) {
     const cell = layout.cell;
     placeAnims.set(pieceUid, { life: 0, duration: 0.30 });
@@ -542,23 +905,51 @@ export function startRugWash(hud, surface, publish, signal) {
       spawnSpray(px, py, 7, 54, 0.04);
     }
 
-    const usesWasher = res.specialTool === 'washer' && res.specialCenters.length > 0;
+    // The tool animation is independent of the engine's dirt damage rules.
+    const dual = res.clearEffect === 'dual';
+    const usesWasher = res.clearEffect === 'washer';
+    const speed = comboSpeed(res.combo);
     if (res.finalRinseReady) pendingRinseDelay = usesWasher ? 360 : 220;
+    if (!res.finalRinseReady && Engine.canPlay(state)) {
+      const left = Engine.movesLeft(state);
+      if (state.levelNum > 3 && [5,3,1].includes(left)) Audio.playWarning(left);
+      else if (res.refilled && !res.clearCount) Audio.playRefill();
+    }
     if (res.clearCount === 0) return;
 
+    if (!reduceMotion.matches) {
+      if (res.isCross || res.clearCount >= 3 || res.dirtChanges.length >= 20) {
+        const centers = res.specialCenters;
+        const mid = key => centers.reduce((sum,p) => sum + p[key] + .5, 0) / centers.length;
+        impact = { x:mid('c'), y:mid('r'), age:0, cross:res.isCross, lines:res.clearCount,
+          delay:res.clearCount >= 3 || res.dirtChanges.length >= 20 ? .21 : .06 };
+      }
+      // Place the reward on the quieter side of the board, away from the blade.
+      const row = res.clearedRows[0];
+      const col = res.clearedCols[0];
+      clearBurst = {
+        age: 0, combo: state.combo, lines: res.clearCount,
+        x: col == null ? 4 : col < GRID/2 ? 6 : 2,
+        y: row == null ? 3 : row < GRID/2 ? 5.7 : 2.3
+      };
+    }
     lobby.vibrate(res.clearCount >= 2 || state.combo >= 3 ? 'medium' : 'light');
-    Audio.playClearChime(state.combo, res.clearCount);
-    screenShake = Math.max(screenShake, res.clearCount >= 2 ? 3.2 : 2.0);
+    Audio.playClearChime(state.combo, res.clearCount, res.isCross);
+    if (!reduceMotion.matches) {
+      screenShake = Math.max(screenShake, (res.clearCount >= 2 ? 3.2 : 2) * speed);
+      if (res.combo > 1) {
+        for (const [r,c] of res.placedCells) {
+          spawnSparkles(layout.rugX + (c+.5)*cell, layout.rugY + (r+.5)*cell, Math.min(res.combo+1,7), cell*.8);
+        }
+      }
+    }
 
     // Pulse the meter without covering the rug.
     if (gain > 0) {
-      cleanPctEl.classList.remove('is-pop');
       meterFillEl.classList.remove('is-surge');
-      void cleanPctEl.offsetWidth;
-      cleanPctEl.classList.add('is-pop');
+      void meterFillEl.offsetWidth;
       meterFillEl.classList.add('is-surge');
       setTimeout(function () {
-        cleanPctEl.classList.remove('is-pop');
         meterFillEl.classList.remove('is-surge');
       }, 340);
 
@@ -573,7 +964,7 @@ export function startRugWash(hud, surface, publish, signal) {
       for (let r = 0; r < GRID; r++) clearedFoam.push([r, res.clearedCols[i]]);
     }
 
-    if (res.specialTool === 'rotary' && res.specialCenters.length > 0) {
+    if (res.clearEffect === 'rotary' && res.specialCenters.length > 0) {
       // 2A: Long-Handle Rotary Scrubber glides smoothly in -> spins 3x3 foam -> glides out -> seamless straight-pole Squeegee relay!
       const ctr = res.specialCenters[0];
       const blastCells = [];
@@ -584,13 +975,12 @@ export function startRugWash(hud, surface, publish, signal) {
           if (rr >= 0 && rr < GRID && cc >= 0 && cc < GRID) blastCells.push([rr, cc]);
         }
       }
-      Audio.playScrubber(860);
       activeRotaryRelays.push({
         r: ctr.r, c: ctr.c,
         time: 0,
-        slideInEnd: 0.34,
-        spinEnd: 0.88,
-        totalDur: 1.18,
+        slideInEnd: 0.34 / speed,
+        spinEnd: 0.88 / speed,
+        totalDur: 1.18 / speed,
         erasedRadius: 0,
         relayFired: false,
         clearedRows: res.clearedRows.slice(),
@@ -603,10 +993,8 @@ export function startRugWash(hud, surface, publish, signal) {
       return;
     }
 
-    if (usesWasher) {
-      // 2B: Back-Side High-Pressure Power Washer fan-jet sweep (supports both horizontal & vertical clears smoothly!)
-      const dur = 820;
-      Audio.playPowerWasher(dur);
+    if (dual || usesWasher) {
+      const dur = (dual ? 1420 : 1080) / speed;
       const affected = clearedFoam.slice();
       for (let s = 0; s < res.specialCenters.length; s++) {
         const ctr = res.specialCenters[s];
@@ -620,7 +1008,8 @@ export function startRugWash(hud, surface, publish, signal) {
       }
       const axis = res.clearedCols.length > res.clearedRows.length ? 'col' : 'row';
       activeWashers.push({
-        axis: axis,
+        axis, dual,
+        holdLight: new Set(res.dirtChanges.filter(p => p.after > 0).map(p => p.r * GRID + p.c)),
         clearedRows: res.clearedRows.slice(),
         clearedCols: res.clearedCols.slice(),
         centers: res.specialCenters.slice(),
@@ -649,6 +1038,8 @@ export function startRugWash(hud, surface, publish, signal) {
     if (!state || state.completed || activeFinalRinse || activeFlip) return;
     // Snapshot any remaining foam on the board so the grand squeegee physically sweeps it off!
     const remainingFoam = Array.from(getPlacedFoamGroups().values());
+    // Detach the last stable state before the engine mutates it for the transition.
+    if (!previewMode && profile.run?.state === state) profile.run.state = JSON.parse(JSON.stringify(state));
     const outcome = Engine.triggerFinalRinse(state);
     updateHud();
     Audio.playFinalRinse();
@@ -687,7 +1078,9 @@ export function startRugWash(hud, surface, publish, signal) {
 
     if (toSide === 'back') {
       guideTime = 0;
+      beforePlacement = null;
       Engine.flipToBackSide(state);
+      checkpoint();
       rugCanvas = rugBackCanvas;
       buildMudForCurrentSide();
       updateHud();
@@ -708,6 +1101,7 @@ export function startRugWash(hud, surface, publish, signal) {
     if (workingSoakFilm) tctx.drawImage(workingSoakFilm, 0, fringePad, TEX_SIZE, TEX_SIZE);
     tctx.drawImage(workingLightMud, 0, fringePad, TEX_SIZE, TEX_SIZE);
     tctx.drawImage(workingThickMud, 0, fringePad, TEX_SIZE, TEX_SIZE);
+    if (toSide === 'back') drawDebrisLayer(tctx,0,fringePad,TEX_SIZE/GRID,0);
 
     activeFlip = {
       toSide: toSide,
@@ -731,16 +1125,7 @@ export function startRugWash(hud, surface, publish, signal) {
     if (workingSoakFilm) g.drawImage(workingSoakFilm, 0, fringePad, TEX_SIZE, TEX_SIZE);
     g.drawImage(workingLightMud, 0, fringePad, TEX_SIZE, TEX_SIZE);
     g.drawImage(workingThickMud, 0, fringePad, TEX_SIZE, TEX_SIZE);
-    if (includeDebris) {
-      const texCell = TEX_SIZE / GRID;
-      debrisMap.forEach(function (item, key) {
-        if (item.removed) return;
-        const parts = key.split(',');
-        const r = Number(parts[0]);
-        const cIdx = Number(parts[1]);
-        Tex.drawDebrisItem(g, item.kind, (cIdx + 0.5) * texCell, fringePad + (r + 0.5) * texCell, texCell * item.scale, item.rot, 1, 0);
-      });
-    }
+    if (includeDebris) drawDebrisLayer(g,0,fringePad,TEX_SIZE/GRID,0);
     return { canvas: c, fringePad: fringePad };
   }
 
@@ -761,7 +1146,7 @@ export function startRugWash(hud, surface, publish, signal) {
     };
   }
 
-  function startFinalePowerWash(stage) {
+  function startFinalePowerWash(stage, savedMask) {
     if (!state || activeFinaleWash) return;
     const rinseStage = stage || 'back';
     if (!workingSoakFilm || !workingSoakFilm._isFinale) {
@@ -785,8 +1170,8 @@ export function startRugWash(hud, surface, publish, signal) {
       holding: false,
       pointerId: null,
       started: false,
-      gridN: 20,
-      mask: new Uint8Array(20 * 20),
+      gridN: WASH_GRID,
+      mask: new Uint8Array(WASH_GRID * WASH_GRID),
       cleaned: 0,
       ratio: 0,
       finishing: false,
@@ -794,7 +1179,23 @@ export function startRugWash(hud, surface, publish, signal) {
       lastSprayX: null,
       lastSprayY: null
     };
+    if (savedMask) {
+      const fw = activeFinaleWash;
+      const film = workingSoakFilm.getContext('2d');
+      const step = TEX_SIZE / fw.gridN;
+      for (let i=0; i<savedMask.length; i++) {
+        if (savedMask[i] !== '1') continue;
+        fw.mask[i] = 1;
+        fw.cleaned++;
+        const x = (i % fw.gridN + .5) * step;
+        const y = (Math.floor(i / fw.gridN) + .5) * step;
+        featherEraseCircle(film,x,y,step*.82);
+      }
+      fw.ratio = fw.cleaned / fw.mask.length;
+    }
     updateHud();
+    checkpoint();
+    if (savedMask) checkWashComplete(activeFinaleWash);
   }
 
   function stampFinalePoint(fw, px, py, radTex, radPx, filmCtx) {
@@ -829,7 +1230,7 @@ export function startRugWash(hud, surface, publish, signal) {
 
   function applyFinaleSpray(fw, nowSec) {
     const texCell = TEX_SIZE / GRID;
-    const reach = state.levelNum <= 2 ? 1.12 : 0.96;
+    const reach = state.levelNum <= 3 ? 1.42 : 0.96;
     const radTex = texCell * reach;
     const radPx = layout.cell * (reach - 0.08);
     const filmCtx = workingSoakFilm ? workingSoakFilm.getContext('2d') : null;
@@ -856,6 +1257,11 @@ export function startRugWash(hud, surface, publish, signal) {
     if (delta > 0) {
       fw.ratio = Math.min(1, fw.cleaned / (N * N));
       updateHud();
+      // Limit synchronous storage writes during a continuous spray.
+      if (!fw.lastSave || nowSec - fw.lastSave >= .25) {
+        fw.lastSave = nowSec;
+        checkpoint();
+      }
       const gr = Math.max(0, Math.min(GRID - 1, Math.floor((fw.y - layout.rugY) / layout.cell)));
       const gc = Math.max(0, Math.min(GRID - 1, Math.floor((fw.x - layout.rugX) / layout.cell)));
       if (Math.random() < 0.6) {
@@ -917,14 +1323,19 @@ export function startRugWash(hud, surface, publish, signal) {
       }
     }
 
+    checkWashComplete(fw);
+  }
+
+  function checkWashComplete(fw) {
     // Allow a little more edge tolerance on the introductory orders.
-    if (!fw.finishing && fw.ratio >= (state.levelNum <= 2 ? 0.93 : 0.96)) {
+    if (!fw.finishing && fw.ratio >= (state.levelNum <= 3 ? 0.88 : 0.96)) {
+      checkpoint();
       fw.finishing = true;
       fw.holding = false;
       fw.ratio = 1;
       const doneStage = fw.stage;
       if (workingSoakFilm) workingSoakFilm.getContext('2d').clearRect(0, 0, TEX_SIZE, TEX_SIZE);
-      Audio.playFinalRinse();
+      Audio.playClean();
       updateHud();
       activeFinaleWash = null;
       if (doneStage === 'back') {
@@ -938,22 +1349,69 @@ export function startRugWash(hud, surface, publish, signal) {
   }
 
   function showCompletionModal() {
+    const before = profile.totalScore;
     const { stars } = finishOrder(profile, state);
-    lobby.save();
-    find('result-stars').textContent = '★'.repeat(stars) + '☆'.repeat(3 - stars);
-    btnNextRug.textContent = nextOrder(profile) ? 'Next  →' : 'All orders';
-    updateHud();
-    imgBeforeEl.src = beforeDataUrl;
-    imgAfterEl.src = composeSnapshotUrl(true);
-    if (baSliderEl && baRangeEl) {
-      baRangeEl.value = '44';
-      baSliderEl.style.setProperty('--split', '44%');
+    saveGame();
+    if (pilot && (!pilot.chain || !nextLevel())) stopPilot();
+    const badge = find('result-stars');
+    badge.replaceChildren();
+    badge.setAttribute('aria-label', stars + ' of 3 stars');
+    for (let i=0; i<3; i++) {
+      const star = document.createElement('span');
+      star.textContent = '★';
+      star.classList.toggle('earned', i < stars);
+      if (i < stars) star.style.animationDelay = (240 + i*140) + 'ms';
+      badge.append(star);
     }
-    statMovesEl.textContent = String(state.moveCount);
-    statScrubsEl.textContent = String(state.scrubberCount);
-    statWashersEl.textContent = String(state.washerCount);
-    lobby.vibrate('heavy');
-    dialogs.open(modalEl);
+    btnNextRug.textContent = nextLevel() ? 'Next Level' : 'All orders';
+    updateHud();
+    if (previewMode === 'complete') return dialogs.open(modalEl);
+    dialogs.open(ranks);
+    board.show(before,profile.totalScore,reduceMotion.matches);
+    if (!previewMode) {
+      lobby.vibrate('medium');
+      Audio.playRefill();
+    }
+  }
+
+  function continueToVictory() {
+    board.cancel();
+    dialogs.close(ranks,() => {
+      dialogs.open(modalEl);
+      if (reduceMotion.matches && !previewMode) Audio.playClean();
+    });
+  }
+  listen(find('rank-continue'),'click',continueToVictory);
+  listen(ranks,'pointerdown',stopPilot);
+
+  // Follow the actual star delays and reveal, including interrupted transitions.
+  function victorySound(e) {
+    if (previewMode || modalEl.hidden || modalEl.hasAttribute('data-closing')) return;
+    if (e.animationName === 'earn-star' && e.type === 'animationstart') {
+      const index = Array.from(find('result-stars').children).indexOf(e.target);
+      if (index >= 0) Audio.playStar(index);
+    } else if (e.animationName === 'rug-reveal') {
+      if (e.type === 'animationstart') Audio.playReveal();
+      else Audio.playClean();
+    }
+  }
+  listen(modalEl,'animationstart',victorySound);
+  listen(modalEl,'animationend',victorySound);
+
+  function showFailureModal() {
+    const noSpace = Engine.movesLeft(state) > 0;
+    reviveAd = simulating() || previewMode ? '' : reviveUnit();
+    find('revive-ad').textContent = 'Watch ad';
+    find('revive-ad').hidden = !reviveAd;
+    find('revive').classList.toggle('rewarded',!!reviveAd);
+    find('fail-heading').textContent = noSpace ? 'No space' : 'Out of moves';
+    find('revive-bonus').textContent = noSpace ? 'New pieces' : '+' + Engine.REVIVE_MOVES + ' moves';
+    stopPilot();
+    aiming = false;
+    suggestion = null;
+    dialogs.open(failModal);
+    if (!previewMode) Audio.playFailure(noSpace);
+    lobby.vibrate('medium');
   }
 
   function getPlacedFoamGroups() {
@@ -982,7 +1440,7 @@ export function startRugWash(hud, surface, publish, signal) {
   }
 
   function findHitTraySlot(px, py) {
-    if (!state || state.completed || (state.frontCompleted && state.side === 'front') || state.finalRinseReady || activeFinalRinse || activeFinaleWash || activeFlip || activeRugSwap) return -1;
+    if (!state || !Engine.canPlay(state) || activeFinalRinse || activeFinaleWash || activeFlip || activeRugSwap) return -1;
     for (let i = 0; i < 3; i++) {
       const p = state.tray[i];
       if (!p) continue;
@@ -1000,6 +1458,20 @@ export function startRugWash(hud, surface, publish, signal) {
   function computeDragSnap(d) {
     const piece = d.piece;
     const cell = layout.cell;
+    // The lesson hand points at the actual destination. Accept either the
+    // fingertip or the lifted piece over it, including the space between.
+    if (lesson && d.pointerId !== -1) {
+      const x = layout.rugX + (lesson.c + piece.cols / 2) * cell;
+      const y = layout.rugY + (lesson.r + piece.rows / 2) * cell;
+      const dy = Math.max(0, d.pieceCy - y, y - (d.pieceCy - d.liftY));
+      const dx = Math.max(0, Math.abs(d.pieceCx - x) - (piece.cols - 1) * cell / 2);
+      if (d.slotIdx !== lesson.slot || Math.hypot(dx, Math.max(0,dy - (piece.rows - 1) * cell / 2)) > cell * .82) {
+        d.eval = {valid:false};
+        return;
+      }
+      d.pieceCx = x;
+      d.pieceCy = y;
+    }
     const topLeftX = d.pieceCx - (piece.cols * cell) * 0.5;
     const topLeftY = d.pieceCy - (piece.rows * cell) * 0.5;
     const anchorC = Math.round((topLeftX - layout.rugX) / cell);
@@ -1010,7 +1482,9 @@ export function startRugWash(hud, surface, publish, signal) {
   }
 
   listen(surface, 'pointerdown', function (e) {
-    if (blocked() || drag || activeFinaleWash?.holding) return;
+    if (blocked()) return;
+    stopPilot();
+    if (drag || activeFinaleWash?.holding) return;
     Audio.unlock();
     const pos = getCanvasPos(e);
     if (aiming) {
@@ -1023,9 +1497,12 @@ export function startRugWash(hud, surface, publish, signal) {
       const res = Engine.crossWash(state, r, c);
       if (res.valid) {
         aiming = false;
+        beforePlacement = null;
         profile.boosts--;
-        lobby.save();
+        Audio.playZap();
+        checkpoint();
         updateHud();
+        if (!reduceMotion.matches) jetFlash = {r,c,age:0};
         triggerMoveAnimations(res, 'jet', foam, Engine.progress(state).value - prev);
       }
       return;
@@ -1051,7 +1528,7 @@ export function startRugWash(hud, surface, publish, signal) {
     const slotIdx = findHitTraySlot(pos.x, pos.y);
     if (slotIdx === -1) return;
 
-    trayEffect = null;
+    returning = trayEffect = null;
     const piece = state.tray[slotIdx];
     const slot = layout.slots[slotIdx];
     const isTouch = e.pointerType === 'touch';
@@ -1079,6 +1556,10 @@ export function startRugWash(hud, surface, publish, signal) {
     drag.pieceCx = pos.x;
     drag.pieceCy = pos.y + drag.liftY;
     computeDragSnap(drag);
+    if (drag.eval.valid && (lesson || drag.eval.clearCount) && !drag.didSnap) {
+      drag.didSnap = true;
+      Audio.playSnap();
+    }
   });
 
   function finishDrag(e) {
@@ -1087,15 +1568,25 @@ export function startRugWash(hud, surface, publish, signal) {
       fw.x = fw.targetX;
       fw.y = fw.targetY;
       applyFinaleSpray(fw, performance.now() / 1000);
+      checkpoint();
+      guideTime = 0;
       fw.holding = false;
       fw.pointerId = fw.lastSprayX = fw.lastSprayY = null;
       return;
     }
     if (!drag || e.pointerId !== drag.pointerId) return;
     const d = drag;
+    if (lesson && d.pointerId !== -1) {
+      const pos = getCanvasPos(e);
+      d.pieceCx = pos.x;
+      d.pieceCy = pos.y + d.liftY;
+      computeDragSnap(d);
+      if (!d.eval.valid && !reduceMotion.matches) returning = { ...d, age:0 };
+    }
     drag = null;
     guideTime = 0;
 
+    if (!d.eval?.valid) Audio.playReturn();
     if (d.eval && d.eval.valid) {
       const uid = d.piece.uid;
       // 2026-12-04：结算前保留原泡块轮廓，单消推子、2A圆盘接力与2B高压水枪均保持连续不闪现。
@@ -1108,12 +1599,17 @@ export function startRugWash(hud, surface, publish, signal) {
         originalFoam.push({ cells: d.eval.cells, seed: d.piece.seed });
       }
       const prevProgress = Engine.progress(state).value;
+      // Board cells and tray pieces are replaced, never mutated by placement.
+      const snapshot = { ...state, board:state.board.map(row => row.slice()),
+        dirt:state.dirt.map(row => row.slice()), tray:state.tray.slice() };
       const res = Engine.applyPlacement(state, d.slotIdx, d.snapR, d.snapC);
       if (res.valid) {
+        beforePlacement = { snapshot, slotIdx:d.slotIdx, r:d.snapR, c:d.snapC };
         suggestion = null;
-        Audio.playPlace();
+        Audio.playPlace(d.piece.cells.length);
         const gain = Engine.progress(state).value - prevProgress;
         updateHud();
+        checkpoint();
         triggerMoveAnimations(res, uid, originalFoam, gain);
       }
     }
@@ -1122,96 +1618,249 @@ export function startRugWash(hud, surface, publish, signal) {
   listen(surface, 'pointerup', finishDrag);
   listen(surface, 'pointercancel', function () {
     drag = null;
+    releaseSpray();
+  });
+
+  function releaseSpray() {
     if (activeFinaleWash) {
+      checkpoint();
       activeFinaleWash.holding = false;
       activeFinaleWash.pointerId = null;
       activeFinaleWash.lastSprayX = null;
       activeFinaleWash.lastSprayY = null;
     }
-  });
+  }
 
   function blocked() {
-    return !home.hidden || !pause.hidden || !modalEl.hidden || !gallery.hidden;
+    return adPending || !debugModal.hidden || !home.hidden || !pause.hidden || !ranks.hidden || !modalEl.hidden || !failModal.hidden || !gallery.hidden;
   }
 
   function canAssist() {
-    return !blocked() && !drag && !activeFlip && !activeRugSwap && !activeFinalRinse && !state.completed &&
-      !state.finalRinseReady && !(state.frontCompleted && state.side === 'front');
+    return !blocked() && !drag && !activeFlip && !activeRugSwap && !activeFinalRinse && Engine.canPlay(state);
   }
 
-  listen(boost, 'click', () => {
-    if (!canAssist() || !profile.boosts) return;
+  function toolFeedback(button) {
+    Audio.playTool(button.id);
+    lobby.vibrate('light');
+    if (reduceMotion.matches) return;
+    const direction = button === undo ? -1 : 1;
+    const color = button===undo ? '#ff4ca3' : button===rotate ? '#20eaff' :
+      button===btnRescue ? '#b6ff28' : '#ffdb17';
+    button.animate?.([
+      { boxShadow:'0 0 0 0 '+color, filter:'brightness(1)' },
+      { boxShadow:'0 0 .9em .32em '+color, filter:'brightness(1.23)', offset:.32 },
+      { boxShadow:'0 0 1.45em .55em '+color+'00', filter:'brightness(1)' }
+    ], {duration:590});
+    for (let i=0;i<8;i++) {
+      const drop = document.createElement('i');
+      drop.className = 'tool-drop';
+      drop.style.backgroundColor = color;
+      const angle = (i+.5)*Math.PI/8;
+      button.append(drop);
+      const burst = drop.animate([
+        {transform:'scale(.2)',opacity:0},
+        {opacity:1,offset:.22},
+        {transform:'translate('+ (Math.cos(angle)*2.6) +'em,'+ (-Math.sin(angle)*(2.2+i%3)) +'em) scale(1.3)',opacity:0}
+      ], {duration:490+i%3*70,easing:'ease-out'});
+      burst.oncancel = burst.onfinish = () => drop.remove();
+    }
+    button.querySelector('.tool-art').animate?.([
+      { transform:'scale(1)' },
+      { transform:'scale(1.12,.74) translateY(12%)', offset:.18 },
+      { transform:'translateY(-42%) scale(1.39) rotate(' + 14*direction + 'deg)', offset:.48 },
+      { transform:'scale(.96,1.06) rotate(' + -6*direction + 'deg)', offset:.8 },
+      { transform:'scale(1)' }
+    ], { duration:540, easing:'ease-out' });
+  }
+
+  function bindTool(button, key, use) {
+    listen(button, 'click', async () => {
+      if (!canAssist()) return;
+      if (profile[key]) {
+        use();
+        return;
+      }
+      adPending = true;
+      button.classList.add('loading-ad');
+      updateHud();
+      let status;
+      try { status = simulating() ? 'completed' : await showToolAd(signal); }
+      catch { status = 'failed'; }
+      finally {
+        adPending = false;
+        button.classList.remove('loading-ad');
+      }
+      if (signal.aborted) return;
+      if (status === 'completed') {
+        profile[key]++;
+        Audio.playRefill();
+        saveGame();
+        lobby.vibrate('light');
+      } else if (status !== 'skipped') {
+        Audio.playReturn();
+        button.animate?.([{background:'#ff9d99'}, {background:'#fff'}], {duration:650});
+      }
+      updateHud();
+      if (document.hidden) pauseGame();
+    });
+  }
+
+  bindTool(undo, 'undos', () => {
+    if (!beforePlacement) return;
+    // Only restore this side's last placement. Keep paid inventory and revival bonuses.
+    const {snapshot,slotIdx,r,c} = beforePlacement;
+    snapshot.moveLimit = state.moveLimit;
+    state = snapshot;
+    beforePlacement = null;
+    profile.undos--;
+    aiming = false;
+    suggestion = returning = trayEffect = null;
+    resetMoveEffects();
+    Audio.silence();
+    const mud = Tex.createMudLayers(state.dirt, TEX_SIZE, state.rngSeed, state.dirtTheme, state.side, state.levelNum);
+    workingLightMud = mud.lightMudCanvas;
+    workingThickMud = mud.thickMudCanvas;
+    for (const item of debrisMap.values()) item.removed = state.dirt[item.r][item.c] < 2;
+    const clean = [];
+    state.dirt.forEach((row,r) => row.forEach((value,c) => {
+      if (!value) clean.push([r,c]);
+    }));
+    reconcileMudWithState(clean);
+    guideTime = 0;
+    updateHud();
+    const piece = state.tray[slotIdx];
+    if (!reduceMotion.matches) returning = {
+      piece,slotIdx,age:0,rewind:true,
+      pieceCx:layout.rugX + (c + piece.cols/2)*layout.cell,
+      pieceCy:layout.rugY + (r + piece.rows/2)*layout.cell
+    };
+    checkpoint();
+    toolFeedback(undo);
+  });
+
+  bindTool(boost, 'boosts', () => {
     suggestion = null;
     guideTime = 0;
     aiming = !aiming;
+    if (aiming) {
+      jetTarget = Engine.crossTarget(state,jetTarget);
+      toolFeedback(boost);
+    } else Audio.playUI('back');
     updateHud();
   });
-  listen(hint, 'click', () => {
-    if (!canAssist() || !state.hints) return;
+  bindTool(hint, 'hints', () => {
     if (!suggestion) {
       suggestion = Engine.hint(state);
       if (!suggestion) return;
-      state.hints--;
+      profile.hints--;
+      checkpoint();
     }
     aiming = false;
     guideTime = 0;
+    toolFeedback(hint);
     updateHud();
   });
 
   function pauseGame() {
-    if (!playing || blocked()) return;
-    drag = suggestion = null;
+    stopPilot();
+    if (!playing || blocked() || Engine.outOfMoves(state)) return;
+    drag = null;
     aiming = false;
-    if (activeFinaleWash) {
-      activeFinaleWash.holding = false;
-      activeFinaleWash.lastSprayX = activeFinaleWash.lastSprayY = null;
-    }
+    releaseSpray();
     updateHud();
     dialogs.open(pause);
   }
 
-  listen(find('pause'), 'click', pauseGame);
-  listen(document, 'visibilitychange', () => { if (document.hidden) pauseGame(); });
+  listen(find('pause'), 'click', () => {
+    Audio.silence();
+    Audio.playUI('pause');
+    pauseGame();
+  });
+  function background() {
+    Audio.silence();
+    if (activeFinaleWash) checkpoint();
+    pauseGame();
+  }
+  listen(document, 'visibilitychange', () => { if (document.hidden) background(); });
+  listen(window, 'pagehide', background);
+  for (const host of new Set([window.tt,window.TTMinis?.game,window.TTMinis])) {
+    if (!host?.onHide) continue;
+    try {
+      host.onHide(background);
+      signal.addEventListener('abort', () => host.offHide?.(background), {once:true});
+    } catch { /* DOM visibility and pagehide still cover web builds. */ }
+  }
+  for (const id of ['go-home','result-home','btn-restart','retry','rank-continue','resume']) {
+    listen(find(id), 'click', () => {
+      Audio.silence();
+      Audio.playUI(id === 'go-home' || id === 'result-home' ? 'back' : 'tap');
+    });
+  }
   listen(find('resume'), 'click', () => dialogs.close(pause));
   listen(btnRestart, 'click', () => dialogs.close(pause, () => startNewGame(currentPreset)));
-  listen(find('go-home'), 'click', () => dialogs.close(pause, () => lobby.show(currentPreset)));
-  listen(find('result-home'), 'click', () => dialogs.close(modalEl, () => lobby.show()));
+  listen(find('go-home'), 'click', () => dialogs.close(pause, () => returnHome(currentPreset)));
+  listen(find('result-home'), 'click', () => dialogs.close(modalEl, () => returnHome()));
 
   function changeTray(action) {
     if (!canAssist()) return;
     const previous = state.tray.slice();
-    if (!action(state)) return;
+    if (!action(state, profile)) return;
+    beforePlacement = null;
     trayEffect = reduceMotion.matches ? null : { previous, rotate:action === Engine.rotateTray, age:0 };
     suggestion = null;
     aiming = false;
     guideTime = 0;
-    Audio.playPickup();
+    checkpoint();
+    toolFeedback(action === Engine.rotateTray ? rotate : btnRescue);
     updateHud();
   }
-  listen(rotate, 'click', () => changeTray(Engine.rotateTray));
-  listen(btnRescue, 'click', () => changeTray(Engine.refreshTray));
+  bindTool(rotate, 'rotations', () => changeTray(Engine.rotateTray));
+  bindTool(btnRescue, 'refreshes', () => changeTray(Engine.refreshTray));
 
-  if (baRangeEl && baSliderEl) {
-    listen(baRangeEl, 'input', function () {
-      baSliderEl.style.setProperty('--split', baRangeEl.value + '%');
+  const reviveButton = find('revive');
+  listen(reviveButton, 'click', async () => {
+    if (adPending || failModal.hidden || failModal.hasAttribute('data-closing')) return;
+    if (reviveAd) {
+      adPending = true;
+      const retry = find('retry');
+      reviveButton.disabled = retry.disabled = true;
+      const label = find('revive-ad');
+      label.textContent = 'Loading…';
+      let status;
+      try { status = await showRewardedAd(reviveAd,signal); }
+      catch { status = 'failed'; }
+      finally {
+        adPending = false;
+        reviveButton.disabled = retry.disabled = false;
+        label.textContent = 'Watch ad';
+      }
+      if (signal.aborted || status !== 'completed') {
+        if (!signal.aborted && status !== 'skipped') label.textContent = 'Retry ad';
+        return;
+      }
+    }
+    dialogs.close(failModal, () => {
+      if (!Engine.revive(state)) return;
+      failDelay = guideTime = 0;
+      checkpoint();
+      updateHud();
+      Audio.playRevive();
+      if (document.hidden) pauseGame();
     });
-  }
+  });
+  listen(find('retry'), 'click', () => dialogs.close(failModal, () => startNewGame(currentPreset)));
 
   listen(btnNextRug, 'click', function () {
-    Audio.unlock();
+    Audio.silence();
+    Audio.playUI('start');
     dialogs.close(modalEl, () => {
-      const next = nextOrder(profile);
+      const next = nextLevel();
       if (next) transitionToLevel(next);
       else {
-        lobby.show();
+        returnHome();
         lobby.orders();
       }
     });
-  });
-
-  listen(btnReplayRug, 'click', function () {
-    Audio.unlock();
-    dialogs.close(modalEl, () => transitionToLevel(currentPreset));
   });
 
   const observer = new ResizeObserver(function () {
@@ -1235,14 +1884,33 @@ export function startRugWash(hud, surface, publish, signal) {
   }
 
   function step(dt, nowSec) {
+    if (impact) {
+      const before = impact.age;
+      impact.age += dt;
+      if (before < impact.delay && impact.delay > .1) dt *= .2;
+      if (before < impact.delay && impact.age >= impact.delay) {
+        const x = layout.rugX + impact.x * layout.cell;
+        const y = layout.rugY + impact.y * layout.cell;
+        spawnSpray(x, y, 26, layout.cell * 7, .12);
+        spawnSparkles(x, y, 14, layout.cell * 1.8);
+        screenShake = Math.max(screenShake, 4.8);
+        Audio.playRunoff(.9);
+      }
+      if (impact.age > impact.delay + .72) impact = null;
+    }
+    foamClock += dt;
+    if (clearBurst && (clearBurst.age += dt) >= .88) clearBurst = null;
     if (rinseTransition) moveToRinse(dt);
-    if (trayEffect && (trayEffect.age += dt) >= .44) trayEffect = null;
+    if (returning && (returning.piece !== state.tray[returning.slotIdx] || (returning.age += dt) >= (returning.rewind ? rewindDuration : .32))) returning = null;
+    if (jetFlash && (jetFlash.age += dt) >= jetDuration) jetFlash = null;
+    if (trayEffect && (trayEffect.age += dt) >= trayDuration) trayEffect = null;
     if (delayed && (delayed.delay -= dt * 1000) <= 0) {
       const { callback } = delayed;
       delayed = null;
       callback();
     }
-    if (!activeFlip && !activeRugSwap && !drag) guideTime += dt;
+    if (lesson && (activeWipes.length || queuedWipes.length || activeRotaryRelays.length || activeWashers.length)) guideTime = 0;
+    else if (!activeFlip && !activeRugSwap && !drag) guideTime += dt;
     const texCell = TEX_SIZE / GRID;
     const cell = layout.cell;
     screenShake *= 0.84;
@@ -1303,6 +1971,13 @@ export function startRugWash(hud, surface, publish, signal) {
           }
         }
 
+        if (w.segments && !reduceMotion.matches && frac > .12 && frac < .98) {
+          const row = w.type === 'row';
+          const edge = w.index + .5 + (Math.random() < .5 ? -.44 : .44);
+          const pos = frac * GRID + .22;
+          spawnSpray(layout.rugX + (row ? pos : edge)*cell, layout.rugY + (row ? edge : pos)*cell,
+            1, cell * (1.4 + w.load), .8, row ? 0 : Math.PI/2, 2.5);
+        }
         if (!w.segments && Math.random() < 0.78) {
           const bx = w.type === 'row'
             ? layout.rugX + frac * layout.rugSize
@@ -1322,6 +1997,12 @@ export function startRugWash(hud, surface, publish, signal) {
         screenShake = Math.max(screenShake, 2.4 + w.load * 1.4);
         patioPuddles.push({ type: w.type, index: w.index, load: w.load, color: currentMudTint(), life: 0, maxLife: 2.3 });
         Audio.playRunoff(w.load);
+        if (!reduceMotion.matches) {
+          const row = w.type === 'row';
+          const x = layout.rugX + (row ? GRID - .58 : w.index + .5) * cell;
+          const y = layout.rugY + (row ? w.index + .5 : GRID - .58) * cell;
+          spawnSpray(x, y, 23, cell * 5.4, .82, row ? 0 : Math.PI/2, 2.85);
+        }
       } else if (!w.segments && !w.splashedOff && w.rawProgress >= 0.88) {
         w.splashedOff = true;
         if (w.type === 'row') {
@@ -1347,6 +2028,9 @@ export function startRugWash(hud, surface, publish, signal) {
     // 2. 2A Front Long-Handle Rotary Scrubber Relay (slide-in -> spin -> slide-out -> trigger Squeegee!)
     for (let i = activeRotaryRelays.length - 1; i >= 0; i--) {
       const rr = activeRotaryRelays[i];
+      if (rr.time < rr.slideInEnd && rr.time + dt >= rr.slideInEnd) {
+        Audio.playScrubber((rr.spinEnd - rr.slideInEnd) * 1000);
+      }
       rr.time += dt;
 
       if (rr.time >= rr.slideInEnd && rr.time <= rr.spinEnd) {
@@ -1390,10 +2074,15 @@ export function startRugWash(hud, surface, publish, signal) {
       }
     }
 
-    // 3. 2B Back-Side High-Pressure Power Washer Fan Jet (smooth slide-in -> directional sweep -> smooth retract!)
+    // Parallel brushes and fan jets share a sweep front and damage mask.
     for (let i = activeWashers.length - 1; i >= 0; i--) {
       const pw = activeWashers[i];
+      const entering = pw.rawProgress < .14;
       pw.rawProgress = Math.min(1, pw.rawProgress + (dt * 1000) / pw.duration);
+      if (entering && pw.rawProgress >= .14) {
+        if (pw.dual) Audio.playScrubber(pw.duration * .74, true);
+        else Audio.playPowerWasher(pw.duration * .74);
+      }
       // 0..0.14: wand extends in; 0.14..0.86: full-power sweep; 0.86..1.0: wand retracts cleanly
       const sweepT = Math.max(0, Math.min(1, (pw.rawProgress - 0.14) / 0.72));
       pw.sweepFrac = sweepT;
@@ -1414,13 +2103,23 @@ export function startRugWash(hud, surface, publish, signal) {
         const endIdx = Math.min(GRID - 1, Math.floor((toPx - 0.1) / texCell));
         for (let rIdx = 0; rIdx < pw.clearedRows.length; rIdx++) {
           const ry = pw.clearedRows[rIdx] * texCell;
-          featherEraseRect(lctx, fromPx, ry - 4, toPx - fromPx + 10, texCell + 8, 16);
+          for (let k = startIdx; k <= endIdx; k++) {
+            if (!pw.holdLight.has(pw.clearedRows[rIdx]*GRID + k)) {
+              const start = Math.max(fromPx,k*texCell);
+              featherEraseRect(lctx, start, ry - 4, Math.min(toPx,(k+1)*texCell) - start + 10, texCell + 8, 16);
+            }
+          }
           featherEraseRect(tctx, fromPx, ry - 6, toPx - fromPx + 12, texCell + 12, 16);
           for (let k = startIdx; k <= endIdx; k++) flingDebrisAt(pw.clearedRows[rIdx], k, 0, 320);
         }
         for (let cIdx = 0; cIdx < pw.clearedCols.length; cIdx++) {
           const cx = pw.clearedCols[cIdx] * texCell;
-          featherEraseRect(lctx, cx - 4, fromPx, texCell + 8, toPx - fromPx + 10, 16);
+          for (let k = startIdx; k <= endIdx; k++) {
+            if (!pw.holdLight.has(k*GRID + pw.clearedCols[cIdx])) {
+              const start = Math.max(fromPx,k*texCell);
+              featherEraseRect(lctx, cx - 4, start, texCell + 8, Math.min(toPx,(k+1)*texCell) - start + 10, 16);
+            }
+          }
           featherEraseRect(tctx, cx - 6, fromPx, texCell + 12, toPx - fromPx + 12, 16);
           for (let k = startIdx; k <= endIdx; k++) flingDebrisAt(k, pw.clearedCols[cIdx], Math.PI * 0.5, 320);
         }
@@ -1448,7 +2147,14 @@ export function startRugWash(hud, surface, publish, signal) {
           hitX = layout.rugX + frac * layout.rugSize;
           hitY = layout.rugY + (avgR + 0.5) * cell;
         }
-        spawnSpray(hitX, hitY, 3, 130, 0.35);
+        if (pw.dual) {
+          const row = pw.axis === 'row';
+          for (const lane of row ? pw.clearedRows : pw.clearedCols) {
+            spawnSpray(row ? hitX-cell*.42 : layout.rugX+(lane+.5)*cell,
+              row ? layout.rugY+(lane+.5)*cell : hitY-cell*.42,
+              1, cell*2, .25, row ? Math.PI : -Math.PI/2);
+          }
+        } else spawnSpray(hitX, hitY, 3, 130, 0.35);
         spawnSparkles(hitX, hitY, 1, 18);
         pw.lastErasedFrac = frac;
       }
@@ -1606,38 +2312,294 @@ export function startRugWash(hud, surface, publish, signal) {
     }
   }
 
+  // A brief comic-style burst follows the game clock, including pause and resume.
+  const rewardStar = new Path2D('M0 -1L.30 -.41 .96 -.31 .49 .16 .59 .81 0 .51 -.59 .81 -.49 .16 -.96 -.31 -.30 -.41Z');
+  function drawClearBurst(burst) {
+    const {cell,rugX,rugY} = layout;
+    const t = burst.age / .88;
+    const combo = burst.combo >= 2;
+    const big = combo || burst.lines > 1;
+    const k = (big ? .67 : .44) * cell;
+    ctx.save();
+    ctx.translate(rugX+burst.x*cell, rugY+(burst.y-.85*t)*cell);
+    ctx.scale(k,k);
+    ctx.globalAlpha = Math.min(1,(1-t)*4);
+    const colors = ['#ff5cb3','#d5ff3e','#58fff8','#ffe055'];
+    for (let i=0; i<(big ? 18 : 10); i++) {
+      const a = i*2.4, radius = (1.3 + (i%4)*.36) * (1-(1-t)**4);
+      ctx.save();
+      ctx.translate(Math.cos(a)*radius, Math.sin(a)*radius+1.7*t*t);
+      ctx.rotate(a+t*6);
+      ctx.fillStyle = colors[i%4];
+      ctx.fillRect(-.08,-.19,.16,.38);
+      ctx.restore();
+    }
+    const pop = Math.min(1,t*7) + .24*Math.sin(Math.PI*Math.min(1,t*3));
+    ctx.scale(pop,pop);
+    ctx.rotate(-.13);
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#28103f';
+    ctx.lineWidth = .24;
+    ctx.fillStyle = '#ffdf38';
+    if (!combo && burst.lines === 1) {
+      ctx.stroke(rewardStar);
+      ctx.fill(rewardStar);
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.arc(-.2,-.23,.13,0,Math.PI*2); ctx.fill();
+    } else {
+      // Count actual consecutive clears or lines, not a score bonus.
+      const text = combo ? 'COMBO ' + burst.combo : burst.lines + ' LINES';
+      ctx.scale(.01,.01);
+      ctx.font = '1000 82px "Segoe UI", Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 20;
+      ctx.strokeText(text,0,0,365);
+      ctx.fillStyle = combo ? '#dcff42' : '#ffdf38';
+      ctx.fillText(text,0,0,365);
+    }
+    ctx.restore();
+  }
+
   // Demonstrations are visual only. Never place a piece or spray on the player's behalf.
   const hand = new Path2D('M0 24V3a5 5 0 0 1 10 0v13q5-5 10 1 6-3 10 2 9-1 9 8v10q0 9-6 15H9L-9 31q-4-6 2-8 3-1 7 4Z');
+  // Draw in board coordinates so effects stay attached through a resize.
+  function bubble(x,y,r,color) {
+    ctx.beginPath();
+    ctx.arc(x,y,r,0,Math.PI*2);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = Math.max(.8,r*.17);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x-r*.28,y-r*.33,r*.23,0,Math.PI*2);
+    ctx.fillStyle = 'white';
+    ctx.fill();
+  }
+
+  // A soft core, elastic rim and radial jets form one burst at the actual hit
+  // point. The same drawing works in a tray well or over a board cell.
+  function splashRing(x,y,radius,t,ink,light) {
+    if (t <= 0 || t >= 1) return;
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.scale(radius,radius);
+    const reach = 1-(1-t)**3;
+    ctx.globalAlpha = Math.min(1,t*8,(1-t)*2.1);
+    const glow = ctx.createRadialGradient(0,0,0,0,0,1.18);
+    glow.addColorStop(0,light+'aa');
+    glow.addColorStop(.59,ink+'99');
+    glow.addColorStop(1,ink+'00');
+    ctx.fillStyle=glow;
+    ctx.fillRect(-1.2,-1.2,2.4,2.4);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(0,0,.18+reach*.61,0,Math.PI*2);
+    ctx.lineWidth = .17*(1-t)+.025;
+    ctx.strokeStyle = ink;
+    ctx.stroke();
+    ctx.lineWidth = .044;
+    ctx.strokeStyle = '#fff';
+    ctx.stroke();
+    for (let i=0;i<16;i++) {
+      ctx.rotate(Math.PI/8);
+      const d = (.84+(i*7%5)*.09)*reach;
+      const s = (i%3 === 0 ? .13 : .066)*(1-t*.7);
+      ctx.beginPath();
+      ctx.moveTo(0,-d+.23*(1-t));
+      ctx.lineTo(0,-d);
+      ctx.lineWidth = s*1.8;
+      ctx.strokeStyle = ink;
+      ctx.stroke();
+      ctx.strokeStyle = light;
+      ctx.lineWidth = s;
+      ctx.stroke();
+      if (i%4 === 1) {
+        ctx.save();
+        ctx.translate(0,-d);
+        ctx.scale(s*2,s*2);
+        ctx.fillStyle='#fff';
+        ctx.fill(rewardStar);
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+
+  function aimCross(r,c,phase) {
+    const {cell,rugX,rugY,rugSize} = layout;
+    const x = rugX+(c+.5)*cell, y = rugY+(r+.5)*cell;
+    const pulse = .5+.5*Math.cos(phase*Math.PI*2);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(rugX,rugY,rugSize,rugSize);
+    ctx.clip();
+    ctx.fillStyle = '#1d003d77';
+    for (let i=0;i<GRID;i++) for (let j=0;j<GRID;j++) {
+      if (i!==r && j!==c && (Math.abs(i-r)>1 || Math.abs(j-c)>1))
+        ctx.fillRect(rugX+j*cell,rugY+i*cell,cell+.5,cell+.5);
+    }
+    ctx.lineJoin='round';
+    for (const rect of [[rugX,y-cell/2,rugSize,cell],[x-cell/2,rugY,cell,rugSize]]) {
+      ctx.fillStyle='#ffdc282e';
+      ctx.fillRect(...rect);
+      ctx.lineWidth=cell*.08;
+      ctx.strokeStyle='#ff8a05';
+      ctx.strokeRect(...rect);
+      ctx.lineWidth=cell*.04;
+      ctx.strokeStyle='#fff993';
+      ctx.strokeRect(...rect);
+    }
+    ctx.setLineDash([cell*.14,cell*.1]);
+    ctx.lineDashOffset=-phase*cell*.96;
+    ctx.strokeRect(x-cell*1.5,y-cell*1.5,cell*3,cell*3);
+    ctx.setLineDash([]);
+    for (const item of debrisMap.values()) {
+      if (state.dirt[item.r][item.c]!==2 || (item.r!==r && item.c!==c)) continue;
+      ctx.beginPath();
+      ctx.arc(rugX+(item.c+.5)*cell,rugY+(item.r+.5)*cell,cell*(.4+.06*pulse),0,Math.PI*2);
+      ctx.lineWidth=cell*.09;
+      ctx.strokeStyle='#551050';
+      ctx.stroke();
+      ctx.lineWidth=cell*.055;
+      ctx.strokeStyle='#e8ff1a';
+      ctx.stroke();
+    }
+    ctx.translate(x,y);
+    ctx.scale(cell,cell);
+    ctx.fillStyle='#fff42e';
+    ctx.strokeStyle='#531448';
+    ctx.lineWidth=.065;
+    for (let i=0;i<4;i++) {
+      ctx.rotate(Math.PI/2);
+      const d=.38+.13*pulse;
+      ctx.beginPath();
+      ctx.moveTo(0,d);
+      ctx.lineTo(.16,d+.2);
+      ctx.lineTo(-.16,d+.2);
+      ctx.closePath();
+      ctx.stroke(); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawTraySplash(slot,t,turn) {
+    const radius = Math.min(slot.w,slot.h)*.39;
+    splashRing(slot.cx,slot.cy,radius*1.26,turn ? t : (t-.24)/.76,
+      turn ? '#007bff' : '#21c341',turn ? '#6bffff' : '#eaff27');
+    ctx.save();
+    ctx.translate(slot.cx,slot.cy);
+    ctx.globalAlpha = Math.sin(t*Math.PI);
+    ctx.lineCap = 'round';
+    if (turn) {
+      ctx.rotate(t*Math.PI*2.25);
+      for (let i=0;i<2;i++) {
+        ctx.rotate(Math.PI);
+        ctx.beginPath();
+        ctx.arc(0,0,radius,-1.85,0);
+        ctx.lineWidth = radius*.27;
+        ctx.strokeStyle = '#0576be';
+        ctx.stroke();
+        ctx.lineWidth = radius*.14;
+        ctx.strokeStyle = '#80ffff';
+        ctx.stroke();
+        ctx.fillStyle = '#04b5ff';
+        ctx.beginPath();
+        ctx.moveTo(radius*.74,-1);
+        ctx.lineTo(radius,radius*.33);
+        ctx.lineTo(radius*1.26,-1);
+        ctx.fill();
+      }
+    }
+    for (let i=0;i<17;i++) {
+      const angle = i*2.4 + t*1.7;
+      const d = radius*(turn ? 1.1 : .1+t*(1.18+i%4*.14));
+      bubble(Math.cos(angle)*d, Math.sin(angle)*d, radius*(.065+i%4*(turn ? .032 : .074)),
+        turn ? '#22dfff' : (i%2 ? '#8ee811' : '#cdfc46'));
+    }
+    ctx.restore();
+  }
+
+  function drawJetFlash({r,c,age}) {
+    const {rugX,rugY,cell,rugSize} = layout;
+    const t = age/jetDuration;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(rugX,rugY,rugSize,rugSize);
+    ctx.clip();
+    ctx.translate(rugX+(c+.5)*cell,rugY+(r+.5)*cell);
+    splashRing(0,0,cell*2.28,t,'#ff7905','#ffe928');
+    ctx.globalAlpha = 1-t*t;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    const length = Math.min(1,t*2.9)*rugSize;
+    const beams = ctx.createLinearGradient(0,-cell*.6,0,cell*.6);
+    beams.addColorStop(0,'#ff690000');
+    beams.addColorStop(.5,'#fff759eb');
+    beams.addColorStop(1,'#ff690000');
+    for (let k=0;k<4;k++) {
+      ctx.rotate(Math.PI/2);
+      ctx.fillStyle = beams;
+      ctx.fillRect(0,-cell*.6,length,cell*1.2);
+      ctx.beginPath();
+      ctx.moveTo(0,0);
+      for (let i=1;i<=20;i++) {
+        const jag = Math.sin(i*11+k*5+Math.floor(t*8))*cell*.15;
+        ctx.lineTo(length*i/20,jag);
+      }
+      for (const [color,width] of [['#ff7c1699',.45],['#ffdf19',.24],['#fff',.095]]) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width*cell;
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawToolTrail(x,y,endX,endY,t,rewind) {
+    const cell = layout.cell;
+    ctx.save();
+    ctx.globalAlpha = Math.min(1,t*9,(1-t)*6);
+    for (let i=10;i>=0;i--) {
+      const u = Math.max(0,t-i*.034);
+      const px = x+(endX-x)*u;
+      const py = y+(endY-y)*u - (rewind ? .65 : .4)*cell*Math.sin(Math.PI*u);
+      const radius = cell*(.27-i*.021);
+      if (i===0) splashRing(px,py,cell*.95,.53,rewind?'#ff1b8c':'#ff9900','#fff79b');
+      bubble(px,py,radius,rewind ? '#ff56ad' : '#ffbb09');
+      if (!i && !rewind) {
+        ctx.translate(px,py);
+        ctx.rotate(Math.PI*t);
+        ctx.fillStyle = '#fff599';
+        ctx.beginPath();
+        for (let j=0;j<8;j++) {
+          const d = cell*(j%2 ? .115 : .42);
+          ctx.lineTo(Math.cos(j*Math.PI/4)*d,Math.sin(j*Math.PI/4)*d);
+        }
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
   function drawGesture(guide) {
     const {cell, rugX, rugY, rugSize, slots} = layout;
-    const rinse = activeFinaleWash && !activeFinaleWash.started;
+    const rinse = activeFinaleWash && !activeFinaleWash.finishing && !activeFinaleWash.holding &&
+      (!activeFinaleWash.started || (state.levelNum <= 3 && guideTime > 2));
     if (!aiming && !rinse && (!guide || state.completed || state.finalRinseReady ||
-        !state.tray[guide.slot] || guideTime >= 5.2 || reduceMotion.matches)) return;
+        !state.tray[guide.slot] || (state.levelNum > 3 && guideTime >= 5.2) || reduceMotion.matches)) return;
     const t = guideTime % 2.6;
-    const repeat = !reduceMotion.matches && guideTime < 5.2;
+    const repeat = !reduceMotion.matches && (state.levelNum <= 3 || guideTime < 5.2);
     const f = Math.min(1, Math.max(0, (t - .45) / 1.35));
     const u = f * f * (3 - 2 * f);
     let x, y;
     ctx.save();
     if (aiming) {
-      const c = Math.floor(GRID / 2);
+      const {r,c} = jetTarget;
       x = rugX + (c + .5) * cell;
-      y = rugY + (c + .5) * cell;
-      // Grow the preview from the sample tile along both axes.
-      ctx.save();
-      const spread = repeat ? Math.min(1, (t % 1.3) * 2.6) : 1;
-      const reach = cell * (.5 + GRID * spread);
-      ctx.beginPath();
-      ctx.rect(x - reach, y - reach, 2 * reach, 2 * reach);
-      ctx.clip();
-      ctx.fillStyle = 'rgba(255,208,64,.32)';
-      ctx.strokeStyle = '#ffe598';
-      ctx.lineWidth = 2;
-      for (const rect of [[rugX,y-cell/2,rugSize,cell],[x-cell/2,rugY,cell,rugSize]]) {
-        ctx.fillRect(...rect);
-        ctx.strokeRect(...rect);
-      }
-      ctx.restore();
+      y = rugY + (r + .5) * cell;
+      aimCross(r,c,repeat ? (t%1.3)/1.3 : 0);
     } else if (rinse) {
       const sweep = repeat ? u : .5;
       x = rugX + rugSize * (.23 + .54 * sweep);
@@ -1648,7 +2610,7 @@ export function startRugWash(hud, surface, publish, signal) {
       ctx.strokeStyle = '#ffffffdf';
       ctx.lineWidth = 3;
       ctx.setLineDash([4,7]);
-      if (repeat) ctx.stroke();
+      if (repeat || state.levelNum <= 3) ctx.stroke();
       ctx.setLineDash([]);
     } else {
       const slot = slots[guide.slot];
@@ -1657,6 +2619,12 @@ export function startRugWash(hud, surface, publish, signal) {
       const c = Math.min(...guide.cells.map(pt => pt[1]));
       const targetX = rugX + (c + p.cols / 2) * cell;
       const targetY = rugY + (r + p.rows / 2) * cell;
+      if (suggestion && repeat && t < .82) {
+        drawToolTrail(slot.cx,slot.cy,targetX,targetY,t/.82,false);
+      }
+      if (suggestion && repeat) {
+        splashRing(targetX,targetY,cell*1.45,(t-.73)/.62,'#ff9000','#fff473');
+      }
       x = slot.cx + (targetX - slot.cx) * u;
       y = slot.cy + (targetY - slot.cy) * u;
       if (repeat && u > 0) {
@@ -1689,6 +2657,7 @@ export function startRugWash(hud, surface, publish, signal) {
   }
 
   function render(nowSec) {
+    const foamTime = reduceMotion.matches || previewMode ? null : foamClock;
     const { w, h, dpr, rugX, rugY, rugSize, cell, dockX, dockY, dockW, dockH, slots } = layout;
 
     ctx.save();
@@ -1964,16 +2933,13 @@ export function startRugWash(hud, surface, publish, signal) {
       ctx.drawImage(workingLightMud, rugX, rugY, rugSize, rugSize);
       ctx.drawImage(workingThickMud, rugX, rugY, rugSize, rugSize);
 
-      // Render unmistakable photorealistic debris (crushed cans, autumn leaf clumps, twigs & pinecones) on stubborn cells!
-      debrisMap.forEach(function (item, key) {
-        if (item.removed) return;
-        const parts = key.split(',');
-        const r = Number(parts[0]);
-        const c = Number(parts[1]);
-        const cx = rugX + (c + 0.5) * cell;
-        const cy = rugY + (r + 0.5) * cell;
-        if (preset().goal === 'debris' && guideTime < 1.8 && !drag && !aiming &&
-            !activeRugSwap && !activeFlip && !suggestion && !reduceMotion.matches) {
+      drawDebrisLayer(ctx,rugX,rugY,cell,foamTime ?? 0);
+      if (preset().goal === 'debris' && guideTime < 1.8 && !drag && !aiming &&
+          !activeRugSwap && !activeFlip && !suggestion && !reduceMotion.matches) {
+        for (const item of debrisMap.values()) {
+          if (item.removed) continue;
+          const cx = rugX + (item.c + .5) * cell;
+          const cy = rugY + (item.r + .5) * cell;
           const pulse = Math.sin(guideTime * Math.PI / .9) ** 2;
           ctx.save();
           ctx.globalAlpha = pulse;
@@ -1986,8 +2952,7 @@ export function startRugWash(hud, surface, publish, signal) {
           ctx.stroke();
           ctx.restore();
         }
-        Tex.drawDebrisItem(ctx, item.kind, cx, cy, cell * item.scale, item.rot, 1, 0);
-      });
+      }
 
       // Progressive warm sunlit radiance lifting the rug from bleak mud -> bright restored colors
       if (state.cleanRatio > 0.04) {
@@ -2070,7 +3035,7 @@ export function startRugWash(hud, surface, publish, signal) {
 
     // Subtle dual-tone 8x8 woven guide grid + corner crosshairs (hidden during flip, swap, and Finale Clear-Water Rinse!)
     if (!activeFlip && !activeRugSwap && !layout.rinsing && !activeFinaleWash) {
-      const lineA = drag ? 0.30 : 0.14;
+      const lineA = drag ? 0.44 : 0.20;
       ctx.save();
       ctx.lineWidth = 1;
       // Soft dark shadow pass
@@ -2112,17 +3077,18 @@ export function startRugWash(hud, surface, publish, signal) {
       ctx.restore();
     }
 
-    const opening = currentPreset === 'persian' && state.moveCount === 0 && state.side === 'front' &&
-      state.tray[0]?.shapeId === 'bar3H' && state.tray[0].cols === 3;
-    const firstBack = currentPreset === 'wine' && state.side === 'back' && state.cleanCells === 0 &&
-      state.tray[0]?.shapeId === 'rect24' && state.tray[0].cols === 4 && Engine.canPlaceOnBoard(state.board, state.tray[0], 3, 2);
-    const guide = suggestion || ((opening || firstBack) && !state.completed && !state.finalRinseReady ? {
-      slot: 0, cells: state.tray[0].cells.map(([r,c]) => [r + (opening ? 2 : 3), c + 2])
-    } : null);
-    if (guide && !drag && !aiming && !activeFlip && !activeRugSwap && !activeFinalRinse && !activeFinaleWash && !state.completed) {
+    const tutorialBusy = activeWipes.length || queuedWipes.length || activeRotaryRelays.length ||
+      activeWashers.length || activeFlip || activeFinalRinse || activeRugSwap || trayEffect;
+    const guide = suggestion || (!tutorialBusy && lesson);
+    if (!pilot && guide && (!drag || lesson) && !aiming && !activeFlip && !activeRugSwap && !activeFinalRinse && !activeFinaleWash && !state.completed) {
       ctx.save();
       ctx.lineWidth = 2.5;
-      ctx.strokeStyle = '#fff9b0';
+      ctx.strokeStyle = suggestion ? '#fff027' : '#fff9b0';
+      if (suggestion) {
+        ctx.shadowColor = '#ffa900';
+        ctx.shadowBlur = cell*.2;
+        ctx.lineDashOffset = reduceMotion.matches ? 0 : -guideTime*22;
+      }
       ctx.fillStyle = 'rgba(130,250,248,' + (0.30 + Math.sin(nowSec * 4) * 0.10) + ')';
       ctx.setLineDash([6, 4]);
       for (const [r,c] of guide.cells) {
@@ -2230,7 +3196,7 @@ export function startRugWash(hud, surface, publish, signal) {
       });
 
       if (settledCells.length > 0) {
-        Tex.drawFoamPiece(ctx, settledCells, cell, rugX, rugY, { seed: boardFoamSeed, boardLocked: true, tint: currentSoapTint() });
+        Tex.drawFoamPiece(ctx, settledCells, cell, rugX, rugY, { seed: boardFoamSeed, boardLocked: true, foamTime, tint: currentSoapTint() });
       }
 
       // Draw any piece currently in its brief 0.25s landing bounce on top; the instant it settles it fuses seamlessly!
@@ -2240,7 +3206,7 @@ export function startRugWash(hud, surface, publish, signal) {
         const p = anim.life / anim.duration;
         const bounce = Math.sin(p * Math.PI * 2.5) * Math.pow(1 - p, 1.2) * 0.20;
         Tex.drawFoamPiece(ctx, grp.cells, cell, rugX, rugY, {
-          seed: boardFoamSeed, boardLocked: true, tint: currentSoapTint(), scaleX: 1 + bounce, scaleY: 1 - bounce
+          seed: boardFoamSeed, boardLocked: true, foamTime, tint: currentSoapTint(), scaleX: 1 + bounce, scaleY: 1 - bounce
         });
       }
 
@@ -2270,7 +3236,7 @@ export function startRugWash(hud, surface, publish, signal) {
         ctx.clip('evenodd');
       }
       const merged = rr.originalFoam ? flattenFoamGroups(rr.originalFoam) : (rr.foamSnapshot || []);
-      if (merged.length > 0) Tex.drawFoamPiece(ctx, merged, cell, rugX, rugY, { seed: boardFoamSeed, boardLocked: true, tint: currentSoapTint() });
+      if (merged.length > 0) Tex.drawFoamPiece(ctx, merged, cell, rugX, rugY, { seed: boardFoamSeed, boardLocked: true, foamTime, tint: currentSoapTint() });
       ctx.restore();
     }
 
@@ -2284,7 +3250,7 @@ export function startRugWash(hud, surface, publish, signal) {
       else ctx.rect(rugX + qw.index * cell - 10, rugY, cell + 20, rugSize);
       ctx.clip();
       const merged = (qw.originalFoam && qw.originalFoam.length > 0) ? flattenFoamGroups(qw.originalFoam) : qw.foamCells;
-      Tex.drawFoamPiece(ctx, merged, cell, rugX, rugY, { seed: boardFoamSeed, boardLocked: true, tint: currentSoapTint() });
+      Tex.drawFoamPiece(ctx, merged, cell, rugX, rugY, { seed: boardFoamSeed, boardLocked: true, foamTime, tint: currentSoapTint() });
       ctx.restore();
     }
 
@@ -2303,7 +3269,7 @@ export function startRugWash(hud, surface, publish, signal) {
       }
       ctx.clip();
       const merged = (w.originalFoam && w.originalFoam.length > 0) ? flattenFoamGroups(w.originalFoam) : w.foamCells;
-      Tex.drawFoamPiece(ctx, merged, cell, rugX, rugY, { seed: boardFoamSeed, boardLocked: true, tint: currentSoapTint() });
+      Tex.drawFoamPiece(ctx, merged, cell, rugX, rugY, { seed: boardFoamSeed, boardLocked: true, foamTime, tint: currentSoapTint() });
       ctx.restore();
     }
 
@@ -2321,7 +3287,7 @@ export function startRugWash(hud, surface, publish, signal) {
       }
       ctx.clip();
       const merged = (pw.originalFoam && pw.originalFoam.length > 0) ? flattenFoamGroups(pw.originalFoam) : (pw.foamSnapshot || []);
-      if (merged.length > 0) Tex.drawFoamPiece(ctx, merged, cell, rugX, rugY, { seed: boardFoamSeed, boardLocked: true, tint: currentSoapTint() });
+      if (merged.length > 0) Tex.drawFoamPiece(ctx, merged, cell, rugX, rugY, { seed: boardFoamSeed, boardLocked: true, foamTime, tint: currentSoapTint() });
       ctx.restore();
     }
 
@@ -2333,7 +3299,7 @@ export function startRugWash(hud, surface, publish, signal) {
       ctx.rect(rugX, bladeY, rugSize, Math.max(0, rugY + rugSize - bladeY));
       ctx.clip();
       const merged = flattenFoamGroups(activeFinalRinse.remainingFoam);
-      if (merged.length > 0) Tex.drawFoamPiece(ctx, merged, cell, rugX, rugY, { seed: boardFoamSeed, boardLocked: true, tint: currentSoapTint() });
+      if (merged.length > 0) Tex.drawFoamPiece(ctx, merged, cell, rugX, rugY, { seed: boardFoamSeed, boardLocked: true, foamTime, tint: currentSoapTint() });
       ctx.restore();
     }
 
@@ -2423,7 +3389,7 @@ export function startRugWash(hud, surface, publish, signal) {
       Tex.drawLongHandleScrubber(ctx, sx, sy, cell * 0.96, rr.time * 28, handX, handY, liftZ, alpha);
     }
 
-    // 2B: Back-Side High-Pressure Power Washer (smooth enter/exit + direction-matched sweep for rows & cols!)
+    // Draw the tool at the same sweep front used for mud and foam clipping.
     for (let i = 0; i < activeWashers.length; i++) {
       const pw = activeWashers[i];
       const rp = pw.rawProgress;
@@ -2437,6 +3403,20 @@ export function startRugWash(hud, surface, publish, signal) {
         alpha = Math.max(0, 1 - outT * 1.15);
       }
 
+      if (pw.dual) {
+        const row = pw.axis === 'row';
+        const lanes = row ? pw.clearedRows : pw.clearedCols;
+        for (let j=0; j<2; j++) {
+          const sign = j ? 1 : -1;
+          const along = pw.sweepFrac * rugSize + (rp < .5 ? -1 : 1) * (1-enterK) * 2*cell;
+          const across = (lanes[j]+.5+sign*.13)*cell;
+          const x = rugX + (row ? along : across);
+          const y = rugY + (row ? across : along);
+          Tex.drawLongHandleScrubber(ctx,x,y,cell*.61,sign*rp*46,
+            row ? x - cell*3 : x + sign*cell*5, row ? y + sign*cell*5 : y - cell*3, 1-enterK, alpha);
+        }
+        continue;
+      }
       let targetX, targetY, handX, handY, sweepSpan;
       if (pw.axis === 'col') {
         const avgC = pw.clearedCols.reduce(function (a, b) { return a + b; }, 0) / pw.clearedCols.length;
@@ -2457,6 +3437,8 @@ export function startRugWash(hud, surface, publish, signal) {
       }
       Tex.drawPowerWasherJet(ctx, handX, handY, targetX, targetY, sweepSpan, nowSec, alpha);
     }
+
+    if (impact) Tex.drawImpact(ctx, rugX + impact.x*cell, rugY + impact.y*cell, cell, impact);
 
     // Grand Final Rinse Squeegee (clipped cleanly to playfield, smooth press -> sweep -> lift-out!)
     if (activeFinalRinse) {
@@ -2509,8 +3491,8 @@ export function startRugWash(hud, surface, publish, signal) {
       ctx.fill();
 
       const dockGrad = ctx.createLinearGradient(0, dockY, 0, dockY + dockH);
-      dockGrad.addColorStop(0, 'rgba(255, 252, 246, 0.94)');
-      dockGrad.addColorStop(1, 'rgba(241, 231, 215, 0.97)');
+      dockGrad.addColorStop(0, 'rgba(246, 240, 255, 0.98)');
+      dockGrad.addColorStop(1, 'rgba(203, 184, 248, 0.98)');
       ctx.fillStyle = dockGrad;
       Tex.roundRect(ctx, dockX, dockY, dockW, dockH, 24 * trayScale);
       ctx.fill();
@@ -2520,7 +3502,7 @@ export function startRugWash(hud, surface, publish, signal) {
 
       for (let i = 0; i < 3; i++) {
         const sl = slots[i];
-        ctx.fillStyle = 'rgba(222, 207, 184, 0.34)';
+        ctx.fillStyle = 'rgba(84, 35, 148, 0.18)';
         Tex.roundRect(ctx, sl.cx - sl.w * 0.41, sl.cy - sl.h * 0.38, sl.w * 0.82, sl.h * 0.76, 16 * trayScale);
         ctx.fill();
       }
@@ -2528,14 +3510,17 @@ export function startRugWash(hud, surface, publish, signal) {
 
       // Draw tray foam clouds (auto-scale giant back-side pieces cleanly inside their well!)
       for (let i = 0; i < 3; i++) {
-        const t = trayEffect ? Math.min(1, trayEffect.age / .44) : 1;
+        const t = trayEffect ? Math.min(1, trayEffect.age / trayDuration) : 1;
+        if (trayEffect && (!trayEffect.rotate || state.tray[i] !== trayEffect.previous[i])) {
+          drawTraySplash(slots[i],t,trayEffect.rotate);
+        }
         const swapping = trayEffect && !trayEffect.rotate;
         const piece = swapping && t < .5 ? trayEffect.previous[i] : state.tray[i];
-        if (!piece || (drag && drag.slotIdx === i)) continue;
+        if (!piece || drag?.slotIdx === i || returning?.slotIdx === i) continue;
         const sl = slots[i];
-        if (guide && !aiming && guide.slot === i) {
+        if (!pilot && guide && !aiming && guide.slot === i) {
           ctx.save();
-          ctx.strokeStyle = '#067781';
+          ctx.strokeStyle = suggestion ? '#ffa500' : '#067781';
           ctx.lineWidth = 3 * trayScale;
           Tex.roundRect(ctx, sl.cx - sl.w * .44, sl.cy - sl.h * .41, sl.w * .88, sl.h * .82, 17 * trayScale);
           ctx.stroke();
@@ -2554,13 +3539,32 @@ export function startRugWash(hud, surface, publish, signal) {
           ctx.scale(scale, scale);
         } else if (swapping) {
           const scale = Math.sin(Math.abs(t - .5) * Math.PI);
+          ctx.translate(0,(1-scale)*sl.h*(t < .5 ? -.28 : .28));
+          ctx.rotate((1-scale)*(t < .5 ? -.65 : .65));
           ctx.globalAlpha = scale;
           ctx.scale(scale, scale);
         }
         Tex.drawFoamPiece(ctx, piece.cells, trayCell, -piece.cols * trayCell / 2,
-          -piece.rows * trayCell / 2, { seed:piece.seed, tint:currentSoapTint() });
+          -piece.rows * trayCell / 2, { seed:piece.seed, foamTime, tint:currentSoapTint() });
         ctx.restore();
       }
+    }
+
+    if (returning) {
+      const {piece,slotIdx,pieceCx,pieceCy,age} = returning;
+      const slot = slots[slotIdx];
+      const t = age / (returning.rewind ? rewindDuration : .32);
+      const u = returning.rewind ? t*t*(3-2*t) : 1 - (1-t)**2 * (1 - 1.65*t);
+      if (returning.rewind) {
+        splashRing(pieceCx,pieceCy,cell*1.56,t*1.8,'#ec1a84','#ffb1ff');
+        drawToolTrail(pieceCx,pieceCy,slot.cx,slot.cy,Math.min(1,u),true);
+        splashRing(slot.cx,slot.cy,cell*1.51,(t-.46)/.54,'#ef1383','#ffbcf3');
+      }
+      const x = pieceCx + (slot.cx - pieceCx)*u;
+      const y = pieceCy + (slot.cy - pieceCy)*u - cell * .65 * Math.sin(t*Math.PI);
+      const scale = Math.min(.72,slot.w*.72/(piece.cols*cell),slot.h*.66/(piece.rows*cell));
+      Tex.drawFoamPiece(ctx,piece.cells,cell,x-piece.cols*cell/2,y-piece.rows*cell/2,
+        { seed:piece.seed, foamTime, tint:currentSoapTint(), scale:1+(scale-1)*u });
     }
 
     // Active dragged foam cloud
@@ -2568,7 +3572,7 @@ export function startRugWash(hud, surface, publish, signal) {
       const p = drag.piece;
       const ox = drag.pieceCx - (p.cols * cell) * 0.5;
       const oy = drag.pieceCy - (p.rows * cell) * 0.5;
-      Tex.drawFoamPiece(ctx, p.cells, cell, ox, oy, { seed: p.seed, tint: currentSoapTint(), scale: 1.06, alpha: 0.96 });
+      Tex.drawFoamPiece(ctx, p.cells, cell, ox, oy, { seed: p.seed, foamTime, tint: currentSoapTint(), scale: drag.scale ?? 1.06, alpha: 0.96 });
     }
 
     // Flying stubborn debris flung off the rug in a physical arc!
@@ -2621,7 +3625,21 @@ export function startRugWash(hud, surface, publish, signal) {
     }
 
     if (!drag && !activeFlip && !activeRugSwap && !activeFinalRinse) {
-      drawGesture(guide);
+      if (clearBurst && !aiming && !reduceMotion.matches) drawClearBurst(clearBurst);
+      if (jetFlash) drawJetFlash(jetFlash);
+      if (!pilot && !returning) drawGesture(guide);
+    }
+    if (pilot && drag) {
+      ctx.save();
+      ctx.translate(drag.pieceCx,drag.pieceCy + cell * .48);
+      ctx.scale(cell / 48,cell / 48);
+      ctx.rotate(-.32);
+      ctx.fillStyle = '#fffdf5';
+      ctx.strokeStyle = '#194657';
+      ctx.lineWidth = 3;
+      ctx.fill(hand);
+      ctx.stroke(hand);
+      ctx.restore();
     }
 
     ctx.restore();
@@ -2629,16 +3647,45 @@ export function startRugWash(hud, surface, publish, signal) {
   }
 
   function frame(ts) {
-    if (blocked() || !playing) return;
+    if (!home.hidden) {
+      if (!document.hidden) lobby.animateSuds(ts, reduceMotion.matches);
+      return;
+    }
+    if (!playing) return;
     const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
     lastTs = ts;
+    if (blocked()) {
+      if (pilot && !ranks.hidden && !ranks.hasAttribute('data-closing') &&
+          (pilot.result += dt) >= 2.9) {
+        pilot.result = 0;
+        continueToVictory();
+      }
+      if (pilot && !modalEl.hidden && !modalEl.hasAttribute('data-closing') &&
+          (pilot.result += dt * autoPlaySpeed) >= 2.8) {
+        const id = nextLevel();
+        if (!id) return stopPilot();
+        pilot.result = pilot.rinse = 0;
+        pilot.wait = 1.25;
+        dialogs.close(modalEl, () => transitionToLevel(id));
+      }
+      return;
+    }
     step(dt, ts / 1000);
+    // Resolve the last placement visually before covering the board. A front
+    // cleared on the last move still flips first so a revive starts on the back.
+    if (Engine.outOfMoves(state) && !activeFlip && !activeRugSwap && !delayed &&
+        !activeWipes.length && !queuedWipes.length && !activeRotaryRelays.length && !activeWashers.length) {
+      failDelay += dt;
+      if (failDelay >= .36) showFailureModal();
+    }
+    if (pilot && !blocked()) playStep(dt * autoPlaySpeed);
     render(ts / 1000);
   }
 
   function boot() {
     if (signal.aborted) return;
     lobby.loaded();
+    find('debug-toggle').disabled = false;
     if (!previewMode) return;
     const initPreset = previewMode === 'washer' ? 'wine' : previewMode && previewMode.startsWith('moss')
       ? 'moss'
@@ -2745,12 +3792,17 @@ export function startRugWash(hud, surface, publish, signal) {
       activeFinaleWash.y = layout.rugY + layout.rugSize * 0.52;
       applyFinaleSpray(activeFinaleWash, 1);
       render(1);
-    } else if (previewMode === 'complete') {
-      state.moveCount = 28;
-      state.scrubberCount = 3;
-      state.washerCount = 4;
+    } else if (previewMode === 'complete' || previewMode === 'rank') {
+      state.moveCount = 2;
+      state.completed = true;
       render(1);
       showCompletionModal();
+    } else if (previewMode === 'fail') {
+      state.moveCount = state.moveLimit;
+      updateHud();
+      render(1);
+      showFailureModal();
+      playing = true;
     } else if (previewMode === 'moss' || previewMode === 'wine') {
       render(1);
     } else {
@@ -2760,16 +3812,13 @@ export function startRugWash(hud, surface, publish, signal) {
     }
   }
 
-  const refresh = setInterval(() => {
-    if (!home.hidden) lobby.refreshDate();
-  }, 15000);
   Assets.loadAll(boot);
 
   return {
     frame: frame,
     dispose: function () {
+      if (activeFinaleWash) checkpoint();
       playing = false;
-      clearInterval(refresh);
       observer.disconnect();
       Audio.dispose();
     }

@@ -61,43 +61,130 @@
   // the pattern and switch to giant pieces. A debris goal counts first hits.
   const PRESETS = {};
   const PRESET_ORDER = [];
-  function order(id, name, rug, goal, par, pattern, double = false, opening = []) {
+  // Each seed has a replayable, tool-free solution within the shared budget.
+  // Both sides count toward the fastest verified route. Keep the teaching stars forgiving.
+  function order(id, name, rug, goal, fastest, dealSeeds, pattern, double = false, {opening = [], front = [], back = []} = {}) {
+    const levelNum = PRESET_ORDER.length + 1;
+    const moveLimit = fastest + (levelNum <= 2 || levelNum > 20 ? 2 : 3);
+    const par = levelNum <= 3 ? moveLimit : fastest;
     const thickMud = pattern.flatMap((row, r) => Array.from(row, c => [r, Number(c)]));
     PRESET_ORDER.push(id);
     PRESETS[id] = {
-      id, name, rug, goal, par, double, opening, thickMud,
+      id, name, rug, goal, par, moveLimit, double, opening, thickMud,
       backThickMud: thickMud.map(([r, c]) => [c, GRID - 1 - r]),
       dirtTheme: rug === 'persian' ? 'swamp' : rug,
-      levelNum: PRESET_ORDER.length,
+      levelNum, fastest, dealSeeds, front, back,
       subtitle: (double ? 'Both sides' : 'Front') + ' · ' +
         (goal === 'debris' ? 'Remove all debris' : 'Clean ' + goal + '%')
     };
   }
 
-  order('persian', 'Sunlit Patio', 'persian', 35, 15,
-    ['', '6', '', '34', '45', '', '2', '']);
-  order('moss', 'Moss Cottage', 'moss', 'debris', 21,
-    ['', '', '1256', '', '', '1256', '', ''], false, ['bar4H', 'sq2', 'bar4H']);
-  order('wine', 'Rose Manor', 'wine', 55, 34,
-    ['', '34', '25', '16', '16', '25', '34', ''], true);
-  order('canal', 'Canal Steps', 'moss', 70, 26,
-    ['01', '12', '23', '34', '45', '56', '67', '7'], false, ['bar4V', 't4', 'sq2']);
-  order('tea', 'Tea Party', 'wine', 'debris', 38,
-    ['', '12345', '', '135', '', '12345', '', ''], true);
-  order('sunset', 'Golden Hour', 'persian', 70, 43,
+  order('persian', 'Slime Sight', 'persian', 24, 2, [],
+    ['', '6', '', '34', '45', '', '2', ''], false,
+    { opening:['bar3H','domH','bar3V'], front:[[2,2,3],[5,3,2]] });
+  order('moss', 'Panic Puffer', 'moss', 'debris', 2, [],
+    ['', '', '1256', '', '', '1256', '', ''], false,
+    { opening:['sq2', 'bar4H', 'domV'], front:[[1,3,2],[2,3,2],[5,2,4]] });
+  order('wine', 'Fang Flap', 'wine', 25, 2, [],
+    ['', '34', '25', '16', '16', '25', '34', ''], true,
+    { opening:['sq2', 'bar3V', 'domH'], front:[[3,3,2],[3,3,2,true],[4,3,2],[4,3,2,true]], back:[[3,2,4],[4,2,4]] });
+  order('canal', 'Night Bite', 'moss', 28, 7, [3,20,69,84,85,96,124,129,135,161],
+    ['01', '12', '23', '34', '45', '56', '67', '7'], false,
+    { opening:['bar4V', 't4', 'sq2'] });
+  order('tea', 'Ghost Kitty', 'wine', 'debris', 11, [34,185,80,40,70,90,44,88,227,2],
+    ['', '12345', '', '135', '', '12345', '', ''], true,
+    { front:[[1,2,3],[5,3,2]], back:[[1,2,4],[3,2,4],[5,2,4]] });
+  order('sunset', 'Turbo Snail', 'persian', 35, 13, [1,104,160,141,256,92,94,109,150,156],
     ['07', '16', '25', '34', '34', '25', '16', '07'], true);
-  order('petals', 'Fallen Petals', 'wine', 'debris', 40,
-    ['34', '16', '25', '0347', '0347', '25', '16', '34'], false, ['l3A', 'l3B', 'rect23']);
-  order('oasis', 'Palm Oasis', 'persian', 75, 47,
+  order('petals', 'Brain Freeze', 'wine', 'debris', 16, [469,4433,2211,2391,2400,2669,3013,3894,7012],
+    ['34', '16', '25', '0347', '0347', '25', '16', '34'], false,
+    { opening:['l3A', 'l3B', 'rect23'] });
+  order('oasis', 'Goo Lantern', 'persian', 40, 17, [161,181,295,24,122,126,170,182,74,260],
     ['012', '02', '012', '34', '34', '567', '57', '567'], true);
-  order('ivy', 'Ivy Terrace', 'moss', 'debris', 60,
-    ['16', '0167', '16', '2345', '2345', '16', '0167', '16'], true);
-  order('bazaar', 'Spice Market', 'persian', 85, 42,
+  order('ivy', 'Triple Take', 'moss', 'debris', 20, [460,70,213,699,769,224,381,615,644,884],
+    ['16', '0167', '16', '2345', '2345', '16', '0167', '16'], true,
+    { front:[[0,3,2],[1,3,2],[6,2,3],[7,2,3]], back:[[0,2,4],[1,2,4],[6,2,3],[7,2,3]] });
+  order('bazaar', 'Cheddar Chomp', 'persian', 60, 17, [150,20,80,178,224,227,248,254,31,86],
     ['0246', '', '1357', '', '0246', '', '1357', '']);
-  order('maze', 'Garden Maze', 'moss', 80, 60,
-    ['123456', '1', '13456', '136', '146', '12346', '6', '123456'], true);
-  order('royal', 'Royal Ballroom', 'wine', 90, 73,
-    ['0347', '1256', '1256', '0347', '0347', '1256', '1256', '0347'], true);
+  order('maze', 'Frost Fuzz', 'moss', 45, 18, [74,92,132,20,687,44,206,291,46,126],
+    ['123456', '1', '13456', '136', '146', '12346', '6', '123456'], true,
+    { front:[[1,2,3],[6,3,2]], back:[[2,2,4],[3,2,4]] });
+  order('royal', 'Slime Royalty', 'wine', 45, 19, [13,16,104,109,156,260,295,121,150,24],
+    ['0347', '1256', '1256', '0347', '0347', '1256', '1256', '0347'], true,
+    { front:[[2,2,3],[5,3,2]], back:[[4,2,4],[5,2,4]] });
+
+  order('lab13', 'Glow Worm', 'moss', 65, 16, [102,161,162,111,120,132,146,19,59,75],
+    ['1','12','23','34','45','56','67','6']);
+  order('lab14', 'Bubble Bite', 'wine', 'debris', 16, [111,418,665,138,222,337,681,797,150,210],
+    ['23','145','06','06','145','23','4','45']);
+  order('lab15', 'Melted Pop', 'persian', 45, 19, [36,179,237,91,193,224,260,175,256,11],
+    ['07','07','0167','1256','2345','34','34','34'], true,
+    { front:[[3,2,3]], back:[[3,2,4]] });
+  order('lab16', 'Sour Slug', 'moss', 'debris', 20, [594,794,606,153,502,783,32,246,258,400],
+    ['','0123','03','03456','06','0123456','',''], true,
+    { front:[[1,2,3],[5,3,2]], back:[[1,2,4],[5,2,4]] });
+  order('lab17', 'Alien Jam', 'wine', 65, 20, [25,633,31,256,224,3,88,92,114,136],
+    ['34','25','16','0347','0347','16','25','34']);
+  order('lab18', 'Jelly Maw', 'persian', 45, 17, [770,7,11,53,80,110,49,196,250,265],
+    ['01234567','16','25','34','34','25','16','01234567'], true,
+    { front:[[0,2,3],[7,3,2]], back:[[2,2,4],[3,2,4]] });
+  order('lab19', 'Bat Splash', 'moss', 'debris', 14, [7,12,60,64,91,115,132,183,19,59],
+    ['07','0167','02357','123456','25','34','','']);
+  order('lab20', 'Neon Noodle', 'wine', 45, 18, [109,171,136,80,31,161,241,195,58,179],
+    ['0123456','6','123456','1','123456','6','123456','1'], true,
+    { front:[[2,2,3],[4,3,2]], back:[[0,2,4],[1,2,4]] });
+  order('lab21', 'Candy Fang', 'persian', 'debris', 21, [170,252,140,45,67,265,99,213,220,273],
+    ['01234567','1256','1256','16','16','34','34',''], true,
+    { front:[[0,2,3],[1,2,3],[2,3,2],[5,3,2]], back:[[0,2,4],[3,2,4],[4,2,4],[7,2,4]] });
+  order('lab22', 'Venom Puff', 'moss', 65, 20, [20,160,256,25,102,365,433,31,51,84],
+    ['25','1346','25','0347','0347','25','1346','25']);
+  order('lab23', 'Mold Moon', 'wine', 'debris', 17, [4,32,42,64,122,131,199],
+    ['2345','16','05','04','04','05','16','2345']);
+  order('lab24', 'Toxic Tornado', 'persian', 50, 20, [246,283,7,80,111,123,184,202,44,253],
+    ['01234567','16','2345','34','23','12','1','0'], true,
+    { front:[[0,2,3],[2,3,2]], back:[[2,2,4],[3,2,4]] });
+  order('lab25', 'Gum Goblin', 'moss', 'debris', 23, [250,160,150,194,256,57,25,217,674,277],
+    ['16','0257','16','34','01234567','07','16','2345'], true,
+    { front:[[0,3,2],[1,3,2],[4,2,3],[7,2,3]], back:[[0,2,4],[1,2,4],[6,2,3],[7,2,3]] });
+  order('lab26', 'Fizzy Eyes', 'wine', 65, 23, [17,104,122,124,127,233,270,277,182,25],
+    ['','1256','0347','0257','0347','1256','34','25']);
+  order('lab27', 'Sticky Skull', 'persian', 'debris', 21, [64,161,24,55,62,70,180,199,2,93],
+    ['2345','16','0257','0257','07','123456','135','123456']);
+  order('lab28', 'Wobble Web', 'moss', 50, 24, [229,256,263,193,12,283,92,4708,17,33],
+    ['0347','1346','2345','01234567','01234567','2345','1346','0347'], true,
+    { front:[[3,2,3],[4,3,2]], back:[[3,2,4],[4,2,4]] });
+  order('lab29', 'Blob Storm', 'wine', 65, 25, [15,24,38,60,72,75,77,80,109,125],
+    ['0246','1357','246','135','0246','1357','024','357']);
+  order('lab30', 'Goo Lagoon', 'persian', 'debris', 24, [215,20,35,52,160,13,83,133,107,224],
+    ['01234567','07','023457','0257','0257','023457','07','01234567'], true,
+    { front:[[0,2,3],[2,2,3],[5,3,2],[7,3,2]], back:[[0,2,4],[1,2,4],[6,2,4],[7,2,4]] });
+  order('lab31', 'Howling Hex', 'moss', 55, 23, [31,104,160,9,124,178,108,116,150,189],
+    ['25','1256','0347','07','07','0347','1256','25'], true,
+    { front:[[2,2,3],[5,3,2]], back:[[2,2,4],[3,2,4]] });
+  order('lab32', 'Acid Arcade', 'wine', 'debris', 20, [136,38,60,103,200],
+    ['013467','013467','34','01234567','01234567','34','013467','013467']);
+  order('lab33', 'Jelly Jack', 'persian', 65, 23, [24,70,114,136,144,150,6,25,55,99],
+    ['34','25','01234567','0257','07','0247','1356','2345']);
+  order('lab34', 'Frost Fiend', 'moss', 'debris', 25, [711,499,22,232,316,729,840,631,99,362],
+    ['0347','1346','25','01234567','01234567','25','1346','0347'], true,
+    { front:[[0,3,2],[1,3,2],[6,2,3],[7,2,3]], back:[[0,2,4],[1,2,4],[6,2,3],[7,2,3]] });
+  order('lab35', 'Tangle Teeth', 'wine', 55, 27, [150,102,24,128,228,256,260,282,178,842],
+    ['01234567','1357','1357','35','24','0246','0246','01234567'], true,
+    { front:[[0,2,3],[7,3,2]], back:[[2,2,4],[3,2,4]] });
+  order('lab36', 'Prism Panic', 'persian', 70, 28, [80,13,19,31,99,150,196,210,248,283],
+    ['34','2345','123456','01234567','01234567','123456','2345','34']);
+  order('lab37', 'Muck Monster', 'moss', 'debris', 29, [54,113,262,277,192,80,166,145,195,230],
+    ['0167','012567','023457','0347','07','01234567','135','0246'], true,
+    { front:[[0,2,3],[3,3,2],[4,3,2],[7,2,3]], back:[[0,2,4],[3,2,4],[4,2,4],[7,2,4]] });
+  order('lab38', 'Midnight Ooze', 'wine', 50, 30, [288,23,91,117,224,15,31,93,102,160],
+    ['123456','023457','013467','012567','012567','013467','023457','123456'], true,
+    { front:[[1,2,3],[6,3,2]], back:[[3,2,4],[4,2,4]] });
+  order('lab39', 'Slime Eclipse', 'persian', 'debris', 31, [6,231,135,85,37,75,156,184,166,183],
+    ['2345','123456','012567','013467','013467','012567','123456','2345'], true,
+    { front:[[0,2,3],[1,2,3],[3,3,2],[4,3,2]], back:[[0,2,4],[1,2,4],[6,2,3],[7,2,3]] });
+  order('lab40', 'King of Grime', 'moss', 60, 33, [92,42,139,49,76,94,283,208,30,32],
+    ['0347','1346','01234567','01234567','1256','123456','01234567','2345'], true,
+    { front:[[2,2,3],[3,3,2],[6,2,3]], back:[[3,2,4],[4,2,4]] });
 
   function progress(state) {
     const preset = PRESETS[state.presetId];
@@ -157,10 +244,25 @@
     };
   }
 
+  // Each gap is [row, first empty column, width, vertical?]. The center stays open for play.
+  function layStartingFoam(board, gaps) {
+    for (const [r, start, width, vertical = false] of gaps) {
+      for (let i = 0; i < GRID; i++) {
+        if (i >= start && i < start + width) continue;
+        const key = r * 10 + Number(vertical) * 100 + Number(i > start);
+        board[vertical ? i : r][vertical ? r : i] = { pieceId:'edge_' + key, seed:101 + key, placedAt:0 };
+      }
+    }
+  }
+
   function createGameState(presetId, options) {
     const opts = options || {};
     const preset = PRESETS[presetId] || PRESETS.persian;
-    const rng = makeRng(opts.seed || (preset.levelNum * 4201));
+    const deals = preset.dealSeeds;
+    const seed = opts.seed ?? (deals.length
+      ? deals[Math.floor(Math.random() * deals.length)]
+      : Math.floor(Math.random() * 99991) + 11);
+    const rng = makeRng(seed);
 
     const board = [];
     const dirt = [];
@@ -174,28 +276,13 @@
       dirt[pt[0]][pt[1]] = 2;
     }
 
-    // Front opening tutorial hook ONLY on Level 1 (L2 & L3 unroll as pure untouched dirty rugs!)
     let pieceCounter = 1;
-    let tray;
-    if (preset.id === 'persian') {
-      [0, 1].forEach(function (c) {
-        board[2][c] = { pieceId: 'init_left', seed: 101, placedAt: 0 };
-      });
-      [5, 6, 7].forEach(function (c) {
-        board[2][c] = { pieceId: 'init_right', seed: 202, placedAt: 0 };
-      });
-      tray = [
-        cloneShape(findShape('bar3H'), 'p_' + (pieceCounter++), Math.floor(rng() * 10000)),
-        cloneShape(findShape('l3A'), 'p_' + (pieceCounter++), Math.floor(rng() * 10000)),
-        cloneShape(findShape('sq2'), 'p_' + (pieceCounter++), Math.floor(rng() * 10000))
-      ];
-    } else {
-      const starterPool = ['bar3H', 'bar3V', 'sq2', 'l3A', 'l3B', 't4', 'bar4H', 'domH', 'rect23'];
-      tray = [];
-      for (let i = 0; i < 3; i++) {
-        const pickId = preset.opening[i] || starterPool[Math.floor(rng() * starterPool.length)];
-        tray.push(cloneShape(findShape(pickId), 'p_' + (pieceCounter++), Math.floor(rng() * 10000)));
-      }
+    layStartingFoam(board, preset.front);
+    const starterPool = ['bar3H', 'bar3V', 'sq2', 'l3A', 'l3B', 't4', 'bar4H', 'domH', 'rect23'];
+    const tray = [];
+    for (let i = 0; i < 3; i++) {
+      const pickId = preset.opening[i] || starterPool[Math.floor(rng() * starterPool.length)];
+      tray.push(cloneShape(findShape(pickId), 'p_' + (pieceCounter++), Math.floor(rng() * 10000)));
     }
 
     const stats = computeCleanStats(dirt);
@@ -212,8 +299,9 @@
       tray: tray,
       combo: 0,
       moveCount: 0,
+      moveLimit: preset.moveLimit,
       boostsUsed: 0,
-      hints: 3, rotations: 3, refreshes: 2,
+      hints: 0, rotations: 0, refreshes: 0,
       clearsTotal: 0,
       scrubberCount: 0,
       washerCount: 0,
@@ -223,8 +311,7 @@
       dirtyCells: stats.dirtyCells,
       cleanRatio: stats.cleanRatio,
       finalRinseReady: false,
-      completed: false,
-      needsRescue: false
+      completed: false
     };
   }
 
@@ -237,7 +324,6 @@
     state.side = 'back';
     state.finalRinseReady = false;
     state.completed = false;
-    state.needsRescue = false;
     state.combo = 0;
 
     for (let r = 0; r < GRID; r++) {
@@ -253,17 +339,7 @@
       state.dirt[pt[0]][pt[1]] = 2;
     }
 
-    // Back-side instant Power Washer tutorial on the first double-sided order
-    if (preset.id === 'wine') {
-      for (let r = 3; r <= 4; r++) {
-        for (let c = 0; c <= 1; c++) {
-          state.board[r][c] = { pieceId: 'back_l', seed: 501, placedAt: 0 };
-        }
-        for (let c = 6; c <= 7; c++) {
-          state.board[r][c] = { pieceId: 'back_r', seed: 502, placedAt: 0 };
-        }
-      }
-    }
+    layStartingFoam(state.board, preset.back);
 
     state.tray = [
       cloneShape(findShape('rect24'), 'p_' + (state.pieceCounter++), Math.floor(rng() * 10000)),
@@ -485,7 +561,6 @@
       for (let i = 0; i < 3; i++) {
         state.tray[i] = cloneShape(picked[i], 'p_' + (state.pieceCounter++), Math.floor(rng() * 10000));
       }
-      state.needsRescue = !hasAnyValidMove(state);
       return;
     }
 
@@ -503,7 +578,6 @@
       for (let i = 0; i < 3; i++) {
         state.tray[i] = cloneShape(FRONT_SHAPES[i], 'p_' + (state.pieceCounter++), Math.floor(rng() * 10000));
       }
-      state.needsRescue = !hasAnyValidMove(state);
       return;
     }
 
@@ -531,11 +605,36 @@
     for (let i = 0; i < 3; i++) {
       state.tray[i] = cloneShape(picked[i], 'p_' + (state.pieceCounter++), Math.floor(rng() * 10000));
     }
-    state.needsRescue = !hasAnyValidMove(state);
+  }
+
+  const REVIVE_MOVES = 5;
+
+  function movesLeft(state) {
+    return Math.max(0, state.moveLimit - state.moveCount);
+  }
+
+  // A last-move clear must finish its rinse before checking the next side.
+  function puzzleActive(state) {
+    return !state.completed && !state.finalRinseReady && !(state.frontCompleted && state.side === 'front');
+  }
+
+  function outOfMoves(state) {
+    return puzzleActive(state) && (movesLeft(state) === 0 || !hasAnyValidMove(state));
+  }
+
+  function canPlay(state) {
+    return puzzleActive(state) && !outOfMoves(state);
+  }
+
+  function revive(state) {
+    if (!outOfMoves(state)) return false;
+    if (!hasAnyValidMove(state) && !dealRevivePieces(state)) return false;
+    if (movesLeft(state) === 0) state.moveLimit += REVIVE_MOVES;
+    return true;
   }
 
   function applyPlacement(state, slotIdx, anchorR, anchorC) {
-    if (state.completed || state.finalRinseReady) {
+    if (!canPlay(state)) {
       return { valid: false };
     }
     const piece = state.tray[slotIdx];
@@ -546,9 +645,33 @@
     return resolveMove(state, ev, piece);
   }
 
+  // Score the live board only when aiming starts. Prioritize debris on the two
+  // lanes, then the four extra blast cells, then ordinary dirt and occupied tiles.
+  function crossTarget(state, previous) {
+    let best;
+    let high = -1;
+    for (let r=0; r<GRID; r++) for (let c=0; c<GRID; c++) {
+      let score = 0;
+      for (let y=0; y<GRID; y++) for (let x=0; x<GRID; x++) {
+        const lane = y === r || x === c;
+        if (!lane && (Math.abs(y-r)>1 || Math.abs(x-c)>1)) continue;
+        const dirt = state.dirt[y][x];
+        if (dirt === 2) score += lane ? 100000 : 10000;
+        if (dirt) score += 100;
+        if (state.board[y][x]) score += 2;
+      }
+      if (previous?.r !== r || previous.c !== c) score++;
+      if (score > high) {
+        high = score;
+        best = {r,c};
+      }
+    }
+    return best;
+  }
+
   // A cross wash clears one row and column without taking a tray piece.
   function crossWash(state, r, c) {
-    if (state.completed || state.finalRinseReady || !Number.isInteger(r) || !Number.isInteger(c)
+    if (!canPlay(state) || !Number.isInteger(r) || !Number.isInteger(c)
         || r < 0 || r >= GRID || c < 0 || c >= GRID) return { valid: false };
     state.boostsUsed++;
     const centers = [{ r, c }];
@@ -560,6 +683,9 @@
   }
 
   function resolveMove(state, ev, piece) {
+    // Count the tool the player sees. Dirt damage still follows the side's rules.
+    const clearEffect = ev.isCross || ev.clearCount >= 3 ? 'washer'
+      : ev.clearCount === 2 ? 'dual' : ev.specialTool;
     state.moveCount += 1;
     for (let i = 0; i < ev.cells.length; i++) {
       const r = ev.cells[i][0];
@@ -589,7 +715,7 @@
 
       const blastSet = {};
       if (ev.triggerSpecial) {
-        if (ev.specialTool === 'washer') state.washerCount += 1;
+        if (clearEffect === 'washer') state.washerCount += 1;
         else state.scrubberCount += 1;
 
         for (let s = 0; s < ev.specialCenters.length; s++) {
@@ -651,8 +777,6 @@
     if (allEmpty && !state.finalRinseReady) {
       refillTray(state);
       refilled = true;
-    } else if (!state.finalRinseReady) {
-      state.needsRescue = !hasAnyValidMove(state);
     }
 
     return {
@@ -667,14 +791,14 @@
       triggerScrubber: ev.triggerSpecial,
       triggerSpecial: ev.triggerSpecial,
       specialTool: ev.specialTool,
+      clearEffect,
       scrubberCenters: ev.specialCenters,
       specialCenters: ev.specialCenters,
       dirtChanges: dirtChanges,
       combo: state.combo,
       cleanRatio: state.cleanRatio,
       finalRinseReady: state.finalRinseReady,
-      refilled: refilled,
-      needsRescue: state.needsRescue
+      refilled
     };
   }
 
@@ -690,50 +814,46 @@
     return changed && hasAnyValidMove({ board:state.board, tray }) ? tray : null;
   }
 
-  function rotateTray(state) {
-    if (!state.rotations || state.completed || state.finalRinseReady) return false;
+  function rotateTray(state, stock = state) {
+    if (!stock.rotations || !canPlay(state)) return false;
     const tray = rotatedTray(state);
     if (!tray) return false;
     state.tray = tray;
-    state.rotations--;
-    state.needsRescue = false;
+    stock.rotations--;
     return true;
   }
 
-  function refreshTray(state) {
-    if (state.completed || state.finalRinseReady) return false;
-    if (state.needsRescue) return rescueTray(state);
-    if (!state.refreshes) return false;
+  function refreshTray(state, stock = state) {
+    if (!canPlay(state)) return false;
+    if (!stock.refreshes) return false;
     const trial = { ...state, tray: [] };
     for (let attempt = 0; attempt < 4; attempt++) {
       refillTray(trial);
-      if (trial.needsRescue) return false;
+      if (!hasAnyValidMove(trial)) return false;
       if (trial.tray.every((p,i) => p.shapeId === state.tray[i]?.shapeId)) continue;
       state.tray = trial.tray;
       state.pieceCounter = trial.pieceCounter;
       state.rngSeed = trial.rngSeed;
-      state.refreshes--;
+      stock.refreshes--;
       return true;
     }
     return false;
   }
 
-  function rescueTray(state) {
-    if (state.completed || state.finalRinseReady) return false;
-    const rng = makeRng(state.rngSeed++);
+  // Only an explicit revival can replace a blocked tray.
+  function dealRevivePieces(state) {
     const tiny = ['dot1', 'domH', 'domV'].map(findShape).filter(p => hasValidPlacementForPiece(state.board, p));
     if (!tiny.length) return false;
-    for (let i = 0; i < 3; i++) {
-      if (state.tray[i] === null || !hasValidPlacementForPiece(state.board, state.tray[i])) {
-        const pick = tiny[Math.floor(rng() * tiny.length)];
-        state.tray[i] = cloneShape(pick, 'p_' + (state.pieceCounter++), Math.floor(rng() * 10000));
-      }
-    }
-    state.needsRescue = !hasAnyValidMove(state);
-    return !state.needsRescue;
+    const rng = makeRng(state.rngSeed++);
+    state.tray = state.tray.map(() => {
+      const pick = tiny[Math.floor(rng() * tiny.length)];
+      return cloneShape(pick, 'p_' + (state.pieceCounter++), Math.floor(rng() * 10000));
+    });
+    return true;
   }
 
-  function hint(state) {
+  function hint(state, reverseTies = false) {
+    if (!canPlay(state)) return null;
     let best = null;
     const debris = PRESETS[state.presetId].goal === 'debris';
     state.tray.forEach((piece, slot) => {
@@ -752,7 +872,10 @@
             if (ev.clearedRows.includes(y) || ev.clearedCols.includes(x))
               score += debris ? (d === 2 ? 30 : 0) : d * 6;
           }));
-          if (!best || score > best.score) best = { slot, r, c, cells: ev.cells, score };
+          // Equally rated placements can produce different follow-up trays.
+          if (!best || score > best.score || (reverseTies && score === best.score && slot === best.slot)) {
+            best = { slot, r, c, cells: ev.cells, score };
+          }
         }
       }
     });
@@ -770,7 +893,6 @@
     state.dirtyCells = 0;
     state.cleanRatio = 1;
     state.finalRinseReady = false;
-    state.needsRescue = false;
 
     if (state.side === 'front' && PRESETS[state.presetId].double) {
       state.frontCompleted = true;
@@ -782,7 +904,8 @@
 
   return {
     GRID: GRID,
-    crossWash, progress, hint, rotatedTray, rotateTray, refreshTray,
+    movesLeft, outOfMoves, canPlay, revive, REVIVE_MOVES,
+    crossTarget, crossWash, progress, hint, rotatedTray, rotateTray, refreshTray,
     FRONT_SHAPES: FRONT_SHAPES,
     BACK_BIG_SHAPES: BACK_BIG_SHAPES,
     PRESETS: PRESETS,
@@ -793,7 +916,6 @@
     evaluatePlacement: evaluatePlacement,
     applyPlacement: applyPlacement,
     hasAnyValidMove: hasAnyValidMove,
-    rescueTray: rescueTray,
     triggerFinalRinse: triggerFinalRinse,
     refillTray: refillTray
   };

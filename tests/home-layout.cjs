@@ -20,29 +20,31 @@ async function checkHome(page, width, height, top = 0, bottom = 0, left = 0, rig
   await page.waitForTimeout(200);
   const data = await page.evaluate(() => {
     const box = selector => document.querySelector(selector).getBoundingClientRect().toJSON();
-    const buttons = ['#play', '#daily', '#orders', '#settings'].map(box);
-    const wrapped = ['#play-label', '#orders span'].filter(selector => {
+    const buttons = ['#play', '#settings'].map(box);
+    const wrapped = ['#play-label'].filter(selector => {
       const range = document.createRange();
       range.selectNodeContents(document.querySelector(selector).firstChild);
       return range.getClientRects().length > 1;
     });
-    return { buttons, wrapped, icons:document.querySelector('#settings').textContent + document.querySelector('#daily').textContent, logo:box('.logo'), rug:box('.hero-rug') };
+    return { buttons, wrapped, score:box('#home-score'), icons:document.querySelector('#settings').textContent, logo:box('.logo'), rug:box('.hero-rug') };
   });
-  const [play, daily, orders, settings] = data.buttons;
+  const [play, settings] = data.buttons;
   const label = width + 'x' + height;
   assert.deepEqual(data.wrapped, [], label);
   for (const b of data.buttons) {
     assert.ok(b.left >= left && b.right <= width - right, label + JSON.stringify(data.buttons));
     assert.ok(b.top >= top && b.bottom <= height - bottom && b.height >= 44, label + JSON.stringify(b));
   }
+  assert.ok(Math.abs(data.score.left + data.score.width/2 - (left+width-right)/2)<1,label);
+  assert.ok(data.score.top >= top && data.score.left > settings.right,label);
+  assert.ok(data.score.bottom <= data.logo.top || data.score.left > data.logo.right,label);
   assert.equal(data.icons.trim(), '');
-  assert.equal(play.width,orders.width,label);
-  assert.equal(play.height,orders.height,label);
   assert.match(await page.textContent('#play-label'), /^Level \d+$/);
-  assert.ok(Math.abs(play.left + play.right - orders.left - orders.right) < 2, label);
-  assert.ok(play.bottom < orders.top && data.logo.bottom < data.rug.top, label);
-  assert.ok(settings.right < data.rug.left && daily.left > data.rug.right, label);
-  assert.ok(settings.top === daily.top && daily.top > data.rug.top && daily.bottom < data.rug.bottom, label);
+  assert.ok(data.logo.bottom < data.rug.top, label);
+  assert.ok(settings.left >= left + 12, label);
+  assert.ok(Math.abs(settings.top + settings.height/2 - data.score.top - data.score.height/2) < 1, label);
+  assert.ok(settings.width >= Math.min((width-left-right)*.135,(height-top-bottom)*.075), label);
+  assert.ok(settings.right <= data.logo.left + data.logo.width * .16, label);
   if (height > width) {
     assert.ok(data.rug.bottom < play.top && play.width <= width * .55, label);
     assert.ok(data.logo.top >= top, label);
@@ -54,11 +56,13 @@ async function checkHome(page, width, height, top = 0, bottom = 0, left = 0, rig
 
 async function checkDialogs(page, [width,height,top=0,bottom=0,left=0,right=0]) {
   await checkHome(page, width,height,top,bottom,left,right);
+  const homeScore = await page.textContent('#home-score span');
   let reference;
   async function check(id) {
     const modal = page.locator('#' + id + '-modal');
     await modal.waitFor({state:'visible'});
-    await modal.evaluate(layer => Promise.all(layer.getAnimations({subtree:true}).map(a => a.finished)));
+    await modal.evaluate(layer => Promise.all(layer.getAnimations({subtree:true})
+      .filter(a => Number.isFinite(a.effect.getTiming().iterations)).map(a => a.finished)));
     const data = await modal.evaluate(layer => {
       const card = layer.querySelector('.modal-card');
       const style = getComputedStyle(layer);
@@ -83,36 +87,129 @@ async function checkDialogs(page, [width,height,top=0,bottom=0,left=0,right=0]) 
     assert.equal(data.horizontal,0,label);
     assert.equal(data.overflow,0,label);
   }
-  for (const [button,id,close] of [['settings','settings','settings-close'],['daily','gift',null],['orders','gallery','btn-close-gallery']]) {
-    await page.click('#'+button);
-    await check(id);
-    if (id === 'gallery') {
-      const grid = page.locator('#rug-card-list');
-      assert.equal(await grid.locator('button').count(), PRESET_ORDER.length);
-      assert.ok(await grid.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
-      assert.equal(await grid.locator('.is-current').textContent(), '12');
-      assert.equal(await grid.locator('.level-stars').count(), PRESET_ORDER.length - 1);
-    }
-    if (id === 'gift') {
-      assert.equal(await page.locator('#gift-modal button').count(),1);
-      assert.equal(await page.locator('#gift-msg').count(),0);
-      assert.equal(await page.locator('#gift-title').evaluate(el => getComputedStyle(el).textAlign),'center');
-      await page.mouse.click(5, height/2);
-      await page.locator('#gift-modal').waitFor({state:'hidden'});
-    } else await page.click('#'+close);
-  }
+  await page.click('#settings');
+  await check('settings');
+  await page.click('#settings-close');
   await page.click('#play');
   await page.click('#pause');
   await check('pause');
+  assert.equal(await page.textContent('#score-value'),homeScore);
+  const hud = await page.evaluate(() => {
+    const rect = id => document.querySelector(id).getBoundingClientRect().toJSON();
+    return { moves:rect('#moves'), pause:rect('#pause'), goal:rect('.goal'), tools:rect('.tool-row'),
+      debug:rect('#debug-game'), level:rect('#level-label'), progress:rect('.meter-track'),
+      status:rect('#play-status'), score:rect('#score-total') };
+  });
+  assert.ok(hud.moves.left >= left && hud.moves.top >= top);
+  assert.ok(hud.goal.bottom <= hud.tools.top && hud.goal.right <= width - right);
+  assert.equal(await page.textContent('#level-label'), 'Level 40');
+  assert.equal(hud.debug.right, width - right);
+  assert.equal(hud.debug.top + hud.debug.height / 2, height / 2);
+  if (width > height) assert.ok(hud.pause.bottom <= hud.level.top);
+  else assert.ok(hud.pause.right <= hud.level.left);
+  if (width < height) {
+    const center = rect => rect.left + rect.width / 2;
+    for (const label of [hud.level, hud.moves]) {
+      assert.ok(Math.abs(center(label) - center(hud.status)) < 1);
+      assert.ok(Math.abs(center(label) - (left + width - right)/2) < 1);
+      assert.ok(hud.pause.right < hud.score.left && hud.score.right < hud.status.left);
+    }
+    assert.ok(await page.isHidden('#moves'));
+    assert.ok(await page.isVisible('#level-label'));
+    assert.ok(hud.moves.bottom <= hud.progress.top);
+    assert.ok(hud.score.right <= width - right - 90);
+    assert.ok(Math.max(hud.progress.right,hud.moves.right) <= width - right - 90);
+  }
   assert.equal(await page.locator('#pause-modal').innerText().then(t => t.replace(/\s+/g,' ').trim()), 'Pause Resume Restart Home');
   await page.click('#resume');
   await page.locator('#pause-modal').waitFor({state:'hidden'});
-  await page.goto('http://preview.local/?preview=complete');
+  await page.goto('http://preview.local/?preview=gallery');
+  await page.evaluate(area => {
+    window.tt = { getWindowInfo: () => ({ safeArea: area }) };
+    window.dispatchEvent(new Event('resize'));
+  }, {top,bottom:height-bottom,left,right:width-right});
+  await check('gallery');
+  const grid = page.locator('#rug-card-list');
+  assert.equal(await grid.locator('button').count(), PRESET_ORDER.length);
+  assert.ok(await grid.evaluate(el => {
+    const current = el.querySelector('.is-current').getBoundingClientRect();
+    const box = el.getBoundingClientRect();
+    const first = el.children[0].getBoundingClientRect();
+    const next = [...el.children].map(b => b.getBoundingClientRect()).find(r => r.top > first.top);
+    return el.scrollHeight > el.clientHeight && box.height <= 4 * (next.top - first.top) + 4 &&
+      el.scrollWidth <= el.clientWidth && next.top > first.bottom &&
+      current.top >= box.top - 1 && current.bottom <= box.bottom + 1;
+  }));
+  assert.equal(await grid.locator('.is-current').textContent(), '40');
+  assert.equal(await grid.locator('.level-stars').count(), PRESET_ORDER.length - 1);
+  await page.goto('http://preview.local/?preview=rank');
+  await page.evaluate(area => {
+    window.tt = {getWindowInfo:()=>({safeArea:area})};
+    window.dispatchEvent(new Event('resize'));
+  }, {top,bottom:height-bottom,left,right:width-right});
+  await page.waitForSelector('#rank-modal:not([hidden])');
+  await page.waitForFunction(()=>!document.querySelector('#rank-modal').classList.contains('climbing'));
+  await check('rank');
+  assert.equal(await page.locator('#rank-modal button').count(),1);
+  assert.equal(await page.locator('#rank-points').textContent(),'+270 PTS');
+  const podium = page.locator('#rank-podium');
+  assert.deepEqual(await podium.locator('b').allTextContents(),['#1','#2','#3']);
+  const fixed = await podium.boundingBox();
+  assert.ok(await podium.evaluate(el => Array.from(el.querySelectorAll('.champ span')).every(score =>
+    score.children.length === score.textContent.length &&
+    score.firstElementChild.getBoundingClientRect().left >= score.getBoundingClientRect().left &&
+    score.lastElementChild.getBoundingClientRect().right <= score.getBoundingClientRect().right)));
+  const looping = await page.locator('#rank-modal').evaluate(el => el.getAnimations({subtree:true})
+    .filter(a => a.effect.getTiming().iterations === Infinity).map(a => a.animationName));
+  for (const name of ['pet-look','pet-blink','rival-look','suds-rise','party-fall']) assert.ok(looping.includes(name),name);
+  await page.locator('#rank-scroll').evaluate(el => { el.scrollTop = 0; });
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('#rank-rows .ladder-row:not([hidden]) b'))
+    .some(el => el.textContent === '#4'));
+  assert.deepEqual(await podium.boundingBox(),fixed);
+  assert.ok(await page.isHidden('#complete-modal'));
+  await page.click('#rank-continue');
   await page.evaluate(area => {
     window.tt = { getWindowInfo: () => ({ safeArea: area }) };
     window.dispatchEvent(new Event('resize'));
   }, {top,bottom:height-bottom,left,right:width-right});
   await check('complete');
+  assert.equal(await page.locator('#result-stars span').count(), 3);
+  const reveal = await page.locator('.result-rug').evaluate(rug => {
+    const clean = rug.querySelector('#result-clean');
+    const dirty = rug.querySelector('#result-dirty');
+    const line = rug.querySelector('.result-wipe');
+    const box = rug.getBoundingClientRect();
+    const frames = [0, .5, 1].map(fraction => {
+      for (const node of [dirty,line]) {
+        const animation = node.getAnimations()[0];
+        const {delay,duration} = animation.effect.getTiming();
+        animation.pause();
+        animation.currentTime = delay + duration * fraction;
+      }
+      const x = (line.getBoundingClientRect().right - box.left) / box.width;
+      const inset = parseFloat(getComputedStyle(dirty).clipPath.split(' ')[1]) || 0;
+      return {x,inset};
+    });
+    return {frames, size:box.width, distinct:clean.toDataURL() !== dirty.toDataURL()};
+  });
+  assert.ok(reveal.size >= 100 && reveal.distinct);
+  const [start,mid,end] = reveal.frames;
+  assert.ok(start.x > .95 && start.inset === 0);
+  assert.ok(mid.x > .2 && mid.x < .8 && Math.abs(mid.x + mid.inset/100 - 1) < .04);
+  assert.ok(end.x < .05 && end.inset === 100);
+  const buttonIds = id => page.locator('#' + id + '-modal button:visible').evaluateAll(nodes => nodes.map(e => e.id));
+  assert.deepEqual(await buttonIds('complete'), ['btn-next-rug','result-home']);
+  assert.doesNotMatch(await page.locator('#complete-modal').innerText(), /Moves|Rotary Scrubs|Jets|Replay/i);
+  await page.goto('http://preview.local/?preview=fail');
+  await page.evaluate(area => {
+    window.tt = { getWindowInfo: () => ({ safeArea: area }) };
+    window.dispatchEvent(new Event('resize'));
+  }, {top,bottom:height-bottom,left,right:width-right});
+  await check('fail');
+  assert.deepEqual(await buttonIds('fail'), ['revive','retry']);
+  await page.click('#revive');
+  await page.locator('#fail-modal').waitFor({state:'hidden'});
+  assert.equal(await page.textContent('#moves-left'), '5');
   await page.goto('http://preview.local/');
   await page.waitForSelector('#play:enabled');
 }
@@ -131,11 +228,52 @@ async function checkDialogs(page, [width,height,top=0,bottom=0,left=0,right=0]) 
     });
     await page.goto('http://preview.local/');
     await page.waitForSelector('#play:enabled');
+    const rug = page.locator('#sample-rug');
+    assert.equal(await rug.evaluate(el => getComputedStyle(el).pointerEvents),'none');
+    const suds = page.locator('#suds');
+    const foamFrame = () => suds.evaluate(canvas => canvas.toDataURL());
+    const initialFoam = await foamFrame();
+    await page.waitForFunction(frame => document.querySelector('#suds').toDataURL() !== frame, initialFoam);
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await page.waitForTimeout(200);
+    const stillFoam = await foamFrame();
+    await page.waitForTimeout(200);
+    assert.ok(await foamFrame() === stillFoam);
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    const sampleBox = await rug.boundingBox();
+    await page.mouse.move(sampleBox.x + sampleBox.width*.2, sampleBox.y + sampleBox.height*.5);
+    await page.mouse.down();
+    await page.mouse.move(sampleBox.x + sampleBox.width, sampleBox.y + sampleBox.height*.5, {steps:5});
+    await page.mouse.up();
+    assert.equal(await rug.getAttribute('aria-valuenow'),null);
+    const sweep = await rug.evaluate(el => {
+      const brush = el.querySelector('.scrubber');
+      const foam = el.querySelector('.suds');
+      const dirty = el.querySelector('#hero-dirty');
+      const animations = [brush,foam,dirty].map(node => node.getAnimations()[0]);
+      const duration = animations[0].effect.getTiming().duration;
+      const frames = [0,1,2].map(step => {
+        animations.forEach(a => { a.pause(); a.currentTime = step * duration; });
+        return [brush.getBoundingClientRect().x, getComputedStyle(brush).translate,
+          getComputedStyle(foam).translate, getComputedStyle(dirty).clipPath,
+          getComputedStyle(brush).opacity, getComputedStyle(dirty).opacity];
+      });
+      animations.forEach(a => a.play());
+      return frames;
+    });
+    assert.ok(sweep[1][0] - sweep[0][0] > sampleBox.width * .45);
+    assert.deepEqual(sweep[2],sweep[0]);
+    assert.notEqual(sweep[1][3],sweep[0][3]);
+    for (const [,brush,foam,,visible,spill] of sweep) {
+      assert.equal(brush,foam);
+      assert.equal(visible,'1');
+      assert.equal(spill,'1');
+    }
     const screens = [[1080,1920], [393,852,95,34], [320,568,40,20], [768,1024,24,20],
       [852,393,0,21,59,59], [568,320,0,21,30,30]];
     for (const screen of screens) await checkHome(page, ...screen);
-    assert.equal(await page.locator('#home button').count(), 4);
-    assert.equal(await page.locator('#stock,#stars,.home-tray').count(), 0);
+    assert.equal(await page.locator('#home button').count(), 2);
+    assert.equal(await page.locator('#stock,#stars,.home-tray,#daily,#orders').count(), 0);
     await page.click('#settings');
     const sound = page.locator('#home-sound');
     const before = await sound.getAttribute('aria-pressed');
@@ -154,50 +292,286 @@ async function checkDialogs(page, [width,height,top=0,bottom=0,left=0,right=0]) 
     assert.deepEqual(await page.evaluate(() => window.pulses), ['light']);
     await vibration.click();
     await page.click('#settings-close');
-    await page.click('#daily.ready');
-    await page.click('#claim');
-    assert.equal(await page.locator('#daily.ready').count(), 0);
-    assert.equal(await page.textContent('#claim'),'Done');
-    await page.click('#claim');
-    await page.locator('#gift-modal').waitFor({state:'hidden'});
-    await page.click('#orders');
-    assert.equal(await page.locator('.level-tile:disabled').count(), PRESET_ORDER.length - 1);
-    await page.click('.level-tile.is-current');
-    await page.locator('#gallery-modal').waitFor({state:'hidden'});
+    await page.click('#play');
     const toolStyles = await page.locator('.tool-row button').evaluateAll(buttons => buttons.map(button => {
       const style = getComputedStyle(button);
       const badge = getComputedStyle(button.querySelector('b'));
       return [style.backgroundColor, style.borderColor, style.boxShadow, badge.backgroundColor, badge.color];
     }));
-    assert.equal(toolStyles.length, 4);
+    assert.equal(toolStyles.length, 5);
     for (const style of toolStyles) assert.deepEqual(style, toolStyles[0]);
     assert.equal(await page.locator('.tool-row [title]').count(), 0);
     const counts = () => page.locator('.tool-row button b').allTextContents();
-    assert.deepEqual(await counts(), ['3','3','2','3']);
-    for (const id of ['hint','hint','rotate','btn-rescue','boost','boost']) await page.click('#' + id);
-    assert.deepEqual(await counts(), ['2','2','1','3']);
+    assert.deepEqual(await counts(), ['','','','','']);
+    assert.equal(await page.locator('.ad-badge').count(),5);
+    await page.evaluate(() => {
+      Laya.PlayerConfig.IvySdkSettings = {tt:{rewardedAds:[{tag:'booster_refill',adUnitId:'test-unit'}]}};
+      window.calls = [];
+      window.tt.createRewardedVideoAd = ({adUnitId}) => ({
+        onClose(fn) { window.closeAd = fn; },
+        onError(fn) { window.failAd = fn; },
+        show() { window.calls.push(adUnitId); return Promise.resolve(); }
+      });
+    });
+    await page.click('#hint');
+    await page.evaluate(() => {
+      document.querySelector('#rotate').click();
+      window.closeAd({isEnded:false});
+    });
+    assert.deepEqual(await page.evaluate(() => window.calls), ['test-unit']);
+    assert.deepEqual(await counts(), ['','','','','']);
+    await page.click('#rotate');
+    await page.evaluate(() => window.failAd());
+    assert.deepEqual(await counts(), ['','','','','']);
+    for (const id of ['hint','rotate','btn-rescue','undo','boost']) {
+      await page.click('#' + id);
+      await page.evaluate(() => {
+        window.closeAd({isEnded:true});
+        window.closeAd({isEnded:true});
+      });
+    }
+    assert.deepEqual(await counts(), ['1','1','1','1','1']);
+    for (const id of ['hint','rotate','boost','boost']) await page.click('#' + id);
+    assert.deepEqual(await counts(), ['','','1','1','1']);
     await page.click('#pause');
     await page.click('#go-home');
     assert.equal(await page.textContent('#play-label'), 'Level 1');
     await page.click('#play');
-    assert.deepEqual(await counts(), ['2','2','1','3']);
+    assert.deepEqual(await counts(), ['','','1','1','1']);
     await page.click('#pause');
     await page.click('#btn-restart');
     await page.locator('#pause-modal').waitFor({state:'hidden'});
-    assert.deepEqual(await counts(), ['3','3','2','3']);
+    assert.deepEqual(await counts(), ['','','1','1','1']);
     await page.reload();
     await page.click('#settings');
     assert.equal(await vibration.getAttribute('aria-pressed'), 'false');
     await page.click('#settings-close');
+    const saved = () => page.evaluate(() => localStorage.getItem('rugwash_profile_v3'));
+    const original = JSON.parse(await saved());
+    await page.click('#debug-toggle');
+    await page.click('#debug-prev');
+    assert.equal(await page.textContent('#debug-level'), 'Level 40');
+    await page.click('#debug-refill');
+    await page.locator('#debug-modal').waitFor({state:'hidden'});
+    assert.deepEqual(await counts(), ['9','9','9','9','9']);
+    await page.click('#debug-game');
+    const beforeSimulation = await saved();
+    const centeredRevive = () => page.locator('#revive').evaluate(el => {
+      const box = el.getBoundingClientRect();
+      const text = el.querySelector('#revive-bonus').getBoundingClientRect();
+      const icon = el.querySelector('svg').getBoundingClientRect();
+      return Math.abs(text.left + text.right - box.left - box.right) < 1 &&
+        icon.left >= box.left && icon.right < text.left;
+    });
+    await page.click('#debug-empty');
+    await page.waitForSelector('#fail-modal:not([hidden])',{timeout:6000});
+    assert.equal(await page.textContent('#fail-heading'),'Out of moves');
+    assert.equal(await page.textContent('#revive-bonus'),'+5 moves');
+    assert.ok(await centeredRevive());
+    assert.equal(await page.locator('#revive svg').evaluate(el => getComputedStyle(el).opacity),'0.05');
+    assert.equal(await page.locator('#fail-modal button').count(),2);
+    await page.click('#retry');
+    await page.waitForSelector('#fail-modal[hidden]',{state:'attached'});
+    await page.click('#debug-game');
+    await page.click('#debug-blocked');
+    await page.waitForSelector('#fail-modal:not([hidden])',{timeout:6000});
+    assert.equal(await page.textContent('#fail-heading'),'No space');
+    assert.equal(await page.textContent('#revive-bonus'),'New pieces');
+    assert.ok(await centeredRevive());
+    await page.click('#revive');
+    await page.waitForSelector('#fail-modal[hidden]',{state:'attached'});
+    await page.waitForSelector('#btn-rescue:enabled');
+    await page.click('#debug-game');
+    await page.click('#debug-last');
+    await page.waitForSelector('#debug-game.testing');
+    assert.equal(await page.textContent('#moves-left'),'1');
+    await page.click('#debug-game');
+    for (const stars of [1,2,3]) {
+      await page.click('#debug-win'+stars);
+      await page.click('#rank-continue');
+      await page.waitForSelector('#complete-modal:not([hidden])');
+      assert.equal(await page.locator('#result-stars .earned').count(),stars);
+      assert.equal(await page.locator('#complete-modal button').count(),2);
+      assert.equal(await page.textContent('#result-home'),'Home');
+      assert.equal(await page.locator('#result-home svg').count(),0);
+      assert.ok(await page.locator('#result-home').evaluate(el =>
+        el.getBoundingClientRect().top > document.querySelector('#btn-next-rug').getBoundingClientRect().bottom));
+      await page.click('#result-home');
+      await page.click('#debug-toggle');
+      await page.waitForSelector('#debug-modal:not([hidden])');
+      assert.equal(await saved(),beforeSimulation);
+    }
+    await page.click('#debug-auto');
+    await page.waitForSelector('#debug-game.running');
+    await page.click('#debug-game');
+    assert.equal(await page.getAttribute('#debug-game','aria-label'), 'Debug');
+    await page.click('#pause');
+    await page.click('#go-home');
+    await page.locator('#home').waitFor({state:'visible'});
+    const changed = JSON.parse(await saved());
+    assert.equal(changed.currentOrder, PRESET_ORDER[39]);
+    assert.deepEqual(changed.records, original.records);
+    assert.equal(await page.textContent('#play-label'), 'Level 40');
+    await page.reload();
+    await page.waitForSelector('#play:enabled');
+    assert.equal(await page.textContent('#play-label'), 'Level 40');
+    await page.click('#play');
+    assert.deepEqual(await counts(), ['9','9','9','9','9']);
+    await page.click('#hint');
+    assert.equal(JSON.parse(await saved()).hints, 8);
+    await page.reload();
+    await page.click('#play');
+    assert.deepEqual(await counts(), ['8','9','9','9','9']);
     await page.evaluate(ids => localStorage.setItem('rugwash_profile_v3', JSON.stringify({
       records: Object.fromEntries(ids.map(id => [id, { stars:3 }])), boosts:15
     })), PRESET_ORDER.slice(0, -1));
     await page.reload();
     for (const id of ['play','pause','go-home']) await page.click('#' + id);
     await page.locator('#home').waitFor({state:'visible'});
-    assert.equal(await page.textContent('#play-label'), 'Level 12');
+    assert.equal(await page.textContent('#play-label'), 'Level 40');
     for (const screen of screens) await checkHome(page, ...screen);
     for (const screen of [screens[0],screens[1],screens[2],screens[5]]) await checkDialogs(page,screen);
+    // Reproduce the mobile tutorial bug on a 390 × 844 screen with safe insets.
+    await page.setViewportSize({width:390,height:844});
+    await page.evaluate(() => {
+      window.tt = {getWindowInfo:()=>({windowWidth:390,windowHeight:844,
+        safeArea:{top:40,bottom:824,left:0,right:390}})};
+      window.dispatchEvent(new Event('resize'));
+    });
+    await page.click('#debug-toggle');
+    await page.click('#debug-next'); // From the last order back to level one.
+    await page.click('#debug-refill');
+    await page.locator('#debug-modal').waitFor({state:'hidden'});
+    assert.equal(await page.textContent('#level-label'), 'Level 1');
+    const client = await page.context().newCDPSession(page);
+    async function drop(x,tx,ty,progress,moves) {
+      for (const [type,touchPoints] of [['touchStart',[{x,y:640}]],['touchMove',[{x:tx,y:ty}]],['touchEnd',[]]]) {
+        await client.send('Input.dispatchTouchEvent',{type,touchPoints});
+      }
+      await page.waitForTimeout(380);
+      assert.equal(await page.getAttribute('.meter-track','aria-valuenow'),String(progress));
+      assert.equal(await page.textContent('#moves-left'),String(moves));
+    }
+    await drop(195,172,278,0,4); // Wrong piece
+    await drop(65,270,450,0,4); // Wrong destination
+    await drop(65,172,278,50,3); // Fingertip over the target
+    assert.ok(await page.isVisible('#moves'));
+    assert.ok(await page.isHidden('#level-label'));
+    assert.ok(await page.locator('#play-status').evaluate(el => el.classList.contains('low')));
+    // Simulate backgrounding, then losing the entire JS runtime during a wipe.
+    const checkpoint = JSON.parse(await saved());
+    await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+    await page.waitForSelector('#pause-modal:not([hidden])');
+    await page.reload();
+    await page.waitForSelector('#play:enabled');
+    await page.evaluate(() => {
+      window.tt = {getWindowInfo:()=>({windowWidth:390,windowHeight:844,
+        safeArea:{top:40,bottom:824,left:0,right:390}})};
+      window.dispatchEvent(new Event('resize'));
+    });
+    await page.click('#play');
+    assert.deepEqual(JSON.parse(await saved()),checkpoint);
+    assert.equal(await page.textContent('#moves-left'),'3');
+    assert.equal(await page.getAttribute('.meter-track','aria-valuenow'),'50');
+    await page.click('#undo');
+    assert.equal(await page.textContent('#moves-left'),'4');
+    assert.equal(await page.getAttribute('.meter-track','aria-valuenow'),'0');
+    assert.equal(await page.textContent('#undo-count'),'8');
+    assert.ok(await page.isDisabled('#undo'));
+    await drop(65,172,278,50,3);
+    await page.waitForTimeout(1800);
+    await drop(194,195,473,100,2); // Lifted piece over the target
+
+    // Restore a blocked tray with moves and refresh charges still available.
+    await page.evaluate(profile => {
+      const s = profile.run.state;
+      s.board = s.board.map((row,r) => row.map((_,c) =>
+        r === c ? null : {pieceId:'p',seed:11,placedAt:0}));
+      localStorage.setItem('rugwash_profile_v3',JSON.stringify(profile));
+    }, checkpoint);
+    await page.reload();
+    await page.waitForSelector('#play:enabled');
+    await page.evaluate(() => {
+      Laya.PlayerConfig.IvySdkSettings = {tt:{rewardedAds:[
+        {tag:'booster_refill',adUnitId:'tool-test'}, {tag:'revive',adUnitId:'revive-test'}
+      ]}};
+      window.calls = [];
+      window.tt = {createRewardedVideoAd:({adUnitId}) => ({
+        onClose(fn) { window.closeAd = fn; },
+        onError(fn) { window.failAd = fn; },
+        show() { window.calls.push(adUnitId); return Promise.resolve(); }
+      })};
+    });
+    await page.click('#play');
+    await page.waitForSelector('#fail-modal:not([hidden])',{timeout:5000});
+    assert.equal(await page.textContent('#fail-heading'),'No space');
+    assert.ok(await page.isDisabled('#btn-rescue'));
+    assert.deepEqual(JSON.parse(await saved()).run.state.tray, checkpoint.run.state.tray);
+    assert.ok(await page.isVisible('#revive-ad'));
+    const failedSave = await saved();
+    await page.click('#revive');
+    assert.ok(await page.isDisabled('#retry'));
+    await page.evaluate(() => window.closeAd({isEnded:false}));
+    assert.equal(await saved(),failedSave);
+    await page.click('#revive');
+    await page.evaluate(() => window.failAd());
+    assert.equal(await saved(),failedSave);
+    await page.click('#revive');
+    assert.deepEqual(await page.evaluate(() => window.calls),Array(3).fill('revive-test'));
+    await page.evaluate(() => {
+      window.closeAd({isEnded:true});
+      window.closeAd({isEnded:true});
+    });
+    await page.waitForSelector('#fail-modal[hidden]',{state:'attached'});
+    await page.waitForTimeout(500);
+    const revived = JSON.parse(await saved());
+    assert.equal(revived.refreshes, checkpoint.refreshes);
+    assert.ok(revived.run.state.tray.every(piece => piece.shapeId === 'dot1'));
+    assert.equal(await page.textContent('#moves-left'),'3');
+
+    // Award 250 points to land exactly on the second rival's score.
+    await page.evaluate(() => localStorage.setItem('rugwash_profile_v3',JSON.stringify({totalScore:10716})));
+    await page.reload();
+    await page.click('#debug-toggle');
+    await page.click('#debug-win3');
+    await page.waitForFunction(() => {
+      const value = parseInt(document.querySelector('#rank-points').textContent,10);
+      return value > 0 && value < 250;
+    },null,{timeout:5000});
+    await page.waitForSelector('#rank-modal.landed',{timeout:6000});
+    assert.equal(await page.textContent('.champ-me strong'),'YOU');
+    assert.equal(await page.textContent('.champ-me b'),'#2');
+    assert.equal(await page.textContent('.champ-me span'),'10,966');
+    assert.ok(await page.isHidden('.my-rank'));
+    const places = await page.locator('#rank-rows .ladder-row:not([hidden]) b').allTextContents();
+    assert.equal(Math.min(...places.map(text => Number(text.slice(1)))),4);
+
+    await page.click('#rank-continue');
+    await page.click('#result-home');
+    await page.evaluate(() => localStorage.setItem('rugwash_done_v2','["persian"]'));
+    await page.click('#debug-toggle');
+    const oldSave = await saved();
+    await page.click('#debug-reset');
+    await page.click('#debug-cancel');
+    assert.equal(await saved(),oldSave);
+    await page.click('#debug-next');
+    await page.click('#debug-refill');
+    await page.click('#debug-game');
+    await page.click('#debug-reset');
+    await page.click('#debug-erase');
+    await page.waitForSelector('#debug-modal[hidden]',{state:'attached'});
+    assert.equal(await page.textContent('#home-score span'),'0');
+    assert.equal(await page.textContent('#play-label'),'Level 1');
+    await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+    assert.equal(await saved(),null);
+    assert.equal(await page.evaluate(() => localStorage.getItem('rugwash_done_v2')),null);
+    await page.reload();
+    await page.waitForSelector('#play:enabled');
+    assert.equal(await page.textContent('#play-label'),'Level 1');
+    await page.click('#play');
+    assert.equal(await page.textContent('#moves-left'),'4');
+    assert.equal(await page.locator('.ad-badge').count(),5);
+    assert.equal(JSON.parse(await saved()).run.state.moveCount,0);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

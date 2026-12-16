@@ -4,7 +4,8 @@ export default (function () {
 
   const MANIFEST = {
     cleanerGrip: 'resources/rug-wash/cleaner-grip.webp',
-    homeFloor: 'resources/rug-wash/home-floor.webp',
+    homeFloor: 'resources/rug-wash/slime-lab.webp',
+    oddRugs: 'resources/rug-wash/odd-rugs.webp',
     spills: 'resources/rug-wash/spills.webp',
     bgPatio: 'resources/rug-wash/bg-patio.webp',
     rug_persian_front_clean: 'resources/rug-wash/rug-front-clean.jpg',

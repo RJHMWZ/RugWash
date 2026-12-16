@@ -1,511 +1,332 @@
-/* Procedural ASMR Web Audio Engine for Rug Wash v2
-   Supports foam squish, rubber squeegee glide, 2A rotary scrubber, 2B high-pressure washer jet, and rug flip! */
+// One-shot effects only. All offsets are on the audio clock, in seconds.
+export function createSoundEffects(open = () => {
+  const Context = window.AudioContext || window.webkitAudioContext;
+  return Context && new Context({latencyHint:'interactive'});
+}) {
+  let ctx, noise, mix;
+  let muted = false, fadeEnd = 0;
+  const voices = new Set();
+  const last = new Map();
 
-export default (function () {
-
-  let ctx = null;
-  let noiseBuf = null;
-  let muted = false;
-
-  function ensureContext() {
-    if (muted) return null;
-    if (!ctx) {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return null;
-      ctx = new AC();
-    }
-    if (ctx.state === 'suspended') {
-      ctx.resume().catch(function () {});
-    }
-    if (!noiseBuf && ctx) {
-      const len = ctx.sampleRate * 2;
-      noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
-      const data = noiseBuf.getChannelData(0);
-      let b0 = 0, b1 = 0, b2 = 0;
-      for (let i = 0; i < len; i++) {
-        const white = Math.random() * 2 - 1;
-        b0 = 0.997 * b0 + white * 0.029;
-        b1 = 0.985 * b1 + white * 0.032;
-        b2 = 0.950 * b2 + white * 0.048;
-        data[i] = (b0 + b1 + b2 + white * 0.18) * 0.45;
+  function unlock() {
+    if (muted || globalThis.document?.hidden) return false;
+    try {
+      if (!ctx || ctx.state === 'closed') {
+        ctx = open();
+        if (!ctx) return false;
+        mix = ctx.createGain();
+        const limiter = ctx.createDynamicsCompressor();
+        limiter.threshold.value = -14;
+        limiter.knee.value = 10;
+        limiter.ratio.value = 5;
+        limiter.attack.value = .004;
+        limiter.release.value = .13;
+        mix.connect(limiter).connect(ctx.destination);
+        noise = ctx.createBuffer(1,ctx.sampleRate*2,ctx.sampleRate);
+        const samples = noise.getChannelData(0);
+        for (let i=0;i<samples.length;i++) samples[i] = Math.random()*2-1;
       }
+      if (!ctx.startRendering && (ctx.state === 'suspended' || ctx.state === 'interrupted')) ctx.resume().catch(()=>{});
+      return true;
+    } catch {
+      // The host can disable audio or refuse to open a context.
+      dispose();
+      return false;
     }
-    return ctx;
   }
 
-  function unlock() { ensureContext(); }
+  function silence() {
+    last.clear();
+    if (!ctx || !mix || !voices.size) return;
+    const now = ctx.currentTime;
+    mix.gain.cancelScheduledValues(now);
+    mix.gain.setTargetAtTime(0,now,.003);
+    for (const source of voices) source.stop(now+.014);
+    voices.clear();
+    fadeEnd = now+.016;
+    mix.gain.setValueAtTime(1,fadeEnd);
+  }
+
   function dispose() {
-    if (ctx) ctx.close().catch(function () {});
-    ctx = null;
-    noiseBuf = null;
+    voices.clear();
+    last.clear();
+    ctx?.close?.().catch(()=>{});
+    ctx = mix = noise = null;
+    fadeEnd = 0;
     muted = false;
   }
 
-  function setMuted(val) { muted = !!val; return muted; }
-  function isMuted() { return muted; }
-
-  function playPickup() {
-    const c = ensureContext();
-    if (!c) return;
-    const now = c.currentTime;
-    const osc = c.createOscillator();
-    const gain = c.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(340, now);
-    osc.frequency.exponentialRampToValueAtTime(520, now + 0.065);
-    gain.gain.setValueAtTime(0.07, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
-    osc.connect(gain);
-    gain.connect(c.destination);
-    osc.start(now);
-    osc.stop(now + 0.08);
+  function setMuted(value) {
+    muted = !!value;
+    if (muted) silence();
+    return muted;
   }
 
-  function playPlace() {
-    const c = ensureContext();
-    if (!c) return;
-    const now = c.currentTime;
-    const src = c.createBufferSource();
-    src.buffer = noiseBuf;
-    const filt = c.createBiquadFilter();
-    filt.type = 'bandpass';
-    filt.frequency.setValueAtTime(950, now);
-    filt.frequency.exponentialRampToValueAtTime(1750, now + 0.11);
-    filt.Q.value = 1.8;
-
-    const gain = c.createGain();
-    gain.gain.setValueAtTime(0.14, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
-    src.connect(filt);
-    filt.connect(gain);
-    gain.connect(c.destination);
-    src.start(now);
-    src.stop(now + 0.14);
-
-    // Soft plush landing thump so every drop has warm tactile weight
-    const thump = c.createOscillator();
-    const tg = c.createGain();
-    thump.type = 'sine';
-    thump.frequency.setValueAtTime(195 + Math.random() * 18, now);
-    thump.frequency.exponentialRampToValueAtTime(86, now + 0.08);
-    tg.gain.setValueAtTime(0.14, now);
-    tg.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
-    thump.connect(tg);
-    tg.connect(c.destination);
-    thump.start(now);
-    thump.stop(now + 0.105);
-
-    [0.025, 0.06, 0.095].forEach(function (offset, idx) {
-      const osc = c.createOscillator();
-      const g = c.createGain();
-      osc.type = 'sine';
-      const f0 = 560 + idx * 155 + Math.random() * 40;
-      osc.frequency.setValueAtTime(f0, now + offset);
-      osc.frequency.exponentialRampToValueAtTime(f0 * 1.48, now + offset + 0.038);
-      g.gain.setValueAtTime(0.052, now + offset);
-      g.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.045);
-      osc.connect(g);
-      g.connect(c.destination);
-      osc.start(now + offset);
-      osc.stop(now + offset + 0.05);
-    });
+  // Rate-limit dense events such as a whole row of slime monsters popping at once.
+  function cue(draw, gap = 0) {
+    return (...args) => {
+      if (!unlock()) return;
+      const t = Math.max(fadeEnd,ctx.currentTime);
+      if (gap && t - (last.get(draw) ?? -Infinity) < gap) return;
+      if (gap) last.set(draw,t);
+      draw(t,...args);
+    };
   }
 
-  function playClearChime(combo, clearCount) {
-    const c = ensureContext();
-    if (!c) return;
-    const now = c.currentTime;
-    const scale = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51];
-    const idx = Math.min(scale.length - 1, Math.max(0, (combo || 1) - 1));
-    const notes = [scale[idx], scale[Math.min(scale.length - 1, idx + 2)]];
-    if ((clearCount || 1) >= 2 || (combo || 0) >= 3) {
-      notes.push(scale[Math.min(scale.length - 1, idx + 4)]);
+  function bend(param, t, duration, values) {
+    param.setValueAtTime(values[0],t);
+    for (let i=1;i<values.length;i++) {
+      param.exponentialRampToValueAtTime(values[i],t+duration*i/(values.length-1));
     }
-    notes.forEach(function (freq, n) {
-      const t = now + 0.05 + n * 0.052;
-      const osc = c.createOscillator();
-      const g = c.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, t);
-      g.gain.setValueAtTime(0.095, t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
-      osc.connect(g);
-      g.connect(c.destination);
-      osc.start(t);
-      osc.stop(t + 0.36);
-    });
   }
 
-  function playSqueegee(durationMs) {
-    const c = ensureContext();
-    if (!c) return;
-    const dur = (durationMs || 560) / 1000;
-    const now = c.currentTime;
-
-    const src = c.createBufferSource();
-    src.buffer = noiseBuf;
-    const filt = c.createBiquadFilter();
-    filt.type = 'bandpass';
-    filt.frequency.setValueAtTime(580, now);
-    filt.frequency.exponentialRampToValueAtTime(1950, now + dur * 0.72);
-    filt.frequency.exponentialRampToValueAtTime(1050, now + dur);
-    filt.Q.value = 2.6;
-
-    const gain = c.createGain();
-    gain.gain.setValueAtTime(0.01, now);
-    gain.gain.linearRampToValueAtTime(0.24, now + 0.06);
-    gain.gain.setValueAtTime(0.22, now + dur * 0.75);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
-
-    src.connect(filt);
-    filt.connect(gain);
-    gain.connect(c.destination);
-    src.start(now);
-    src.stop(now + dur + 0.02);
-
-    [784, 1046.5].forEach(function (freq, idx) {
-      const t = now + dur * 0.68 + idx * 0.07;
-      const osc = c.createOscillator();
-      const g = c.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, t);
-      g.gain.setValueAtTime(0.068, t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
-      osc.connect(g);
-      g.connect(c.destination);
-      osc.start(t);
-      osc.stop(t + 0.3);
-    });
+  function voice(source, output, t, duration, volume, attack, sustain) {
+    const amp = ctx.createGain();
+    const end = t+duration;
+    amp.gain.setValueAtTime(0,t);
+    amp.gain.linearRampToValueAtTime(volume,t+attack);
+    if (sustain) amp.gain.linearRampToValueAtTime(volume*.8,t+duration*sustain);
+    amp.gain.exponentialRampToValueAtTime(.0001,end);
+    output.connect(amp).connect(mix);
+    voices.add(source);
+    source.onended = () => voices.delete(source);
+    if (source.buffer) source.start(t,Math.random()*.45);
+    else source.start(t);
+    source.stop(end+.005);
   }
 
-  // 2026-12-04：橡胶接触、沿途泥层阻力和离毯泼水分别发声，与单行刮板同步。
-  function playRubberStroke(segments) {
-    const c = ensureContext();
-    if (!c) return;
-    const start = c.currentTime;
-    const src = c.createBufferSource();
-    src.buffer = noiseBuf;
-    const rubber = c.createBiquadFilter();
-    rubber.type = 'bandpass';
-    rubber.Q.value = 0.85;
-    const volume = c.createGain();
-    const contact = start + segments[0].start;
-    volume.gain.setValueAtTime(0.001, start);
-    volume.gain.linearRampToValueAtTime(0.34, contact - 0.025);
-    volume.gain.linearRampToValueAtTime(0.15, contact);
-    rubber.frequency.setValueAtTime(340, start);
-    for (const segment of segments) {
-      rubber.frequency.linearRampToValueAtTime(1180 - segment.depth * 250, start + segment.start + 0.03);
-      volume.gain.linearRampToValueAtTime(0.31 + segment.depth * 0.12, start + segment.start + 0.04);
+  function tone(t, duration, notes, volume, type='sine', sustain=0) {
+    const osc = ctx.createOscillator();
+    osc.type = type;
+    bend(osc.frequency,t,duration,notes);
+    voice(osc,osc,t,duration,volume,.004,sustain);
+  }
+
+  function rush(t, duration, frequencies, volume, q=.8, sustain=.55) {
+    const source = ctx.createBufferSource();
+    source.buffer = noise;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = q;
+    bend(filter.frequency,t,duration,frequencies);
+    source.connect(filter);
+    // Leave room for the pops and squeaks when multiple tools overlap.
+    voice(source,filter,t,duration,volume*.68,Math.min(.035,duration*.16),sustain);
+  }
+
+  // A rounded rising water drop, with a short transient on the surface.
+  function bubble(t, hz, volume=.13, length=.085) {
+    tone(t,length,[hz*.68,hz*1.24,hz*1.49,hz*1.52],volume,'sine',.21);
+    tone(t,.026,[hz*2.6,hz*1.4],volume*.19,'triangle');
+  }
+  function ping(t, hz, volume=.11) {
+    tone(t,.33,[hz],volume,'triangle');
+    tone(t,.12,[hz*2.01],volume*.34);
+  }
+  // Two moving resonances give the slime a little cartoon "wah" voice.
+  function squeak(t, length, notes, volume=.09) {
+    tone(t,length,notes,volume,'triangle',.61);
+    tone(t,length,notes.map((n,i)=>n*(i%2 ? 2.03 : 1.98)),volume*.37,'sine',.54);
+  }
+  const vary = () => .94 + Math.random()*.12;
+
+  const playUI = cue((t,kind) => {
+    if (kind === 'start') {
+      bubble(t,340,.15);
+      squeak(t+.065,.19,[460,730,680,870],.078);
+    } else if (kind === 'back') {
+      tone(t,.12,[690,330,265],.12,'triangle',.28);
+    } else if (kind === 'pause') {
+      bubble(t,530,.095);
+      bubble(t+.065,340,.11);
+    } else {
+      bubble(t,540*vary(),.095,.074);
     }
-    const end = start + segments[segments.length - 1].end + 0.035;
-    volume.gain.exponentialRampToValueAtTime(0.001, end);
-    src.connect(rubber).connect(volume).connect(c.destination);
-    src.start(start);
-    src.stop(end);
-  }
+  },.045);
 
-  function playRunoff(load) {
-    const c = ensureContext();
-    if (!c) return;
-    const now = c.currentTime;
-    const src = c.createBufferSource();
-    src.buffer = noiseBuf;
-    const water = c.createBiquadFilter();
-    water.type = 'lowpass';
-    water.frequency.setValueAtTime(2600, now);
-    water.frequency.exponentialRampToValueAtTime(390, now + 0.24);
-    const volume = c.createGain();
-    volume.gain.setValueAtTime(0.01, now);
-    volume.gain.linearRampToValueAtTime(0.48 + load * 0.26, now + 0.024);
-    volume.gain.exponentialRampToValueAtTime(0.002, now + 0.31);
-    src.connect(water).connect(volume).connect(c.destination);
-    src.start(now, 0.6);
-    src.stop(now + 0.32);
-  }
+  const playPickup = cue(t => {
+    rush(t,.09,[550,1850],.15,1.5);
+    tone(t,.075,[165,140,300],.115,'sine',.38);
+    bubble(t+.016,330*vary(),.16,.105);
+  });
+  const playSnap = cue(t => bubble(t,820,.082,.058),.17);
+  const playReturn = cue(t => {
+    squeak(t,.21,[480,210,165,302,236,246],.082);
+    bubble(t+.2,210,.09);
+  });
+  const playPlace = cue((t,cells=3) => {
+    const f = (275 - Math.min(cells,10)*10)*vary();
+    tone(t,.14,[f*1.4,f*.57,80],.22,'sine',.13);
+    rush(t,.155,[1850,620,400],.32,1.4,.21);
+    bubble(t+.035,470*vary(),.102);
+    bubble(t+.073,730*vary(),.064);
+    if (cells >= 4) bubble(t+.112,960*vary(),.045);
+  });
+  const playRefill = cue(t => {
+    [330,440,550].forEach((hz,i)=>bubble(t+.16+i*.044,hz,.08));
+  });
+  const playWarning = cue((t,left) => {
+    t += .18;
+    const n = left === 1 ? 620 : 470;
+    tone(t,.085,[n,n*.92],.075,'triangle',.36);
+    if (left === 1) tone(t+.12,.085,[n,n*.9],.08,'triangle',.36);
+  });
+  const playTool = cue((t,id) => {
+    switch (id) {
+      case 'hint':
+        bubble(t,660);
+        ping(t+.085,1318,.105);
+        break;
+      case 'rotate':
+        rush(t,.29,[440,3100,580],.2);
+        squeak(t+.015,.24,[270,365,540,715,520],.072);
+        bubble(t+.255,420);
+        break;
+      case 'btn-rescue':
+        for (let i=0;i<3;i++) {
+          rush(t+.074*i,.14,[2400,560],.21);
+          bubble(t+.09*i,320+145*i,.115);
+        }
+        break;
+      case 'undo':
+        rush(t,.29,[3200,350],.19);
+        squeak(t,.31,[1030,780,940,580,660,290,220],.067);
+        bubble(t+.3,250,.105);
+        break;
+      case 'boost':
+        tone(t,.26,[126,235,460,855],.083,'triangle',.7);
+        tone(t+.065,.21,[200,340,880],.053,'triangle',.64);
+        break;
+    }
+  });
+  const playZap = cue(t => {
+    rush(t,.17,[4400,800,2000],.35);
+    tone(t,.21,[1200,310,880,156,90],.14,'triangle',.35);
+    tone(t+.06,.18,[270,76,60],.18);
+  });
 
-  function playScrubber(durationMs) {
-    const c = ensureContext();
-    if (!c) return;
-    const dur = (durationMs || 720) / 1000;
-    const now = c.currentTime;
+  const playClearChime = cue((t,combo,lines,cross) => {
+    const chain = Math.min(5,Math.max(0,combo-1));
+    const base = [440,494,587,659,784,880][chain];
+    const chord = cross ? [1,1.25,1.5,2] : lines >= 3 ? [1,1.5,2] : lines === 2 ? [1,1.5] : [1];
+    chord.forEach((ratio,i)=>ping(t+.095+i*(.068-.005*chain),base*ratio,.107+chain*.006));
+    if (chain >= 2) squeak(t+.26,.16,[base*.6,base,base*.9,base*1.23],.066);
+  });
+  const playDebrisPop = cue((t,kind) => {
+    if (kind === 'debrisCan') {
+      rush(t,.075,[3000,1900],.14);
+      for (const hz of [835,1310,2215]) tone(t,.145,[hz,hz*.92],.049);
+    } else if (kind === 'lostEye') {
+      const f = 460*vary();
+      squeak(t,.135,[f,f*1.85,f*1.4,f*.9],.088);
+      squeak(t+.145,.08,[f*1.32,f*1.67,f*1.28],.061);
+    } else if (kind === 'debrisTwigs') {
+      rush(t,.055,[2300,610],.25,1.1);
+      tone(t,.06,[570,225],.099,'triangle');
+    } else {
+      rush(t,.14,[1150,2940,580],.12);
+      bubble(t+.02,370*vary(),.09);
+    }
+  },.068);
 
-    const hum = c.createOscillator();
-    const humG = c.createGain();
-    hum.type = 'sawtooth';
-    hum.frequency.setValueAtTime(112, now);
-    hum.frequency.linearRampToValueAtTime(144, now + dur * 0.45);
-    hum.frequency.linearRampToValueAtTime(106, now + dur);
+  const playSqueegee = cue((t,ms) => {
+    const dur = ms/1000;
+    rush(t,dur,[550,1660,800],.29,1.2,.77);
+    squeak(t+dur*.28,dur*.48,[460,600,485,380],.04);
+  });
+  const playRubberStroke = cue((t,segments) => {
+    const contact = t+segments[0].start;
+    const end = t+segments[segments.length-1].end;
+    tone(t,.13,[265,115,85],.16,'triangle',.16);
+    rush(contact-.06,end-contact+.11,[680,1550,850],.26,1.2,.8);
+    for (const [i,part] of segments.entries()) {
+      if (!part.depth) continue;
+      const hz = (600-part.depth*96+i*17)*vary();
+      rush(t+part.start,part.end-part.start+.04,[hz*2,hz],.16+.035*part.depth,1.6);
+      if (i%3 === 1) squeak(t+part.start,.105,[hz,hz*1.32,hz*.88],.04);
+    }
+  });
+  const playRunoff = cue((t,load) => {
+    rush(t,.36,[2200,670,380],.26+load*.19,.8,.2);
+    tone(t,.15,[240,95,70],.13);
+    [480,320,610].forEach((hz,i)=>bubble(t+.04+.048*i,hz*vary(),.07));
+  },.09);
+  const playScrubber = cue((t,ms,dual=false) => {
+    const dur = ms/1000;
+    tone(t,dur,[110,178,171,160,103],.085,'triangle',.78);
+    if (dual) tone(t+.032,dur,[145,184,180,172,120],.062,'triangle',.75);
+    const spins = dual ? 9 : 5;
+    for (let i=0;i<spins;i++) {
+      const at = t+i*dur/spins;
+      rush(at,dur/spins*1.25,[670,1450,860],.17,1.3);
+      if (i%2 === 0) bubble(at,250+i*34,.055);
+    }
+  });
+  const playPowerWasher = cue((t,ms) => {
+    const dur = ms/1000;
+    tone(t,.15,[88,340,170],.14,'triangle',.33);
+    rush(t,dur,[760,2030,1550,640],.27,.65,.8);
+    rush(t+dur*.08,dur*.9,[2450,4280,2100],.145,.72,.78);
+  });
+  const playSprayTick = cue(t => {
+    rush(t,.168,[2050,3150*vary(),1620],.17,.8,.52);
+    rush(t,.164,[830,415],.19,.76,.48);
+  },.055);
+  const playRugFlip = cue(t => {
+    rush(t,.61,[340,1430,270],.35,1.25,.52);
+    tone(t+.54,.22,[190,83,60],.21,'triangle',.13);
+    rush(t+.55,.17,[800,360],.26);
+  });
+  const playFinalRinse = cue(t => {
+    rush(t,1.16,[520,1870,2550,820],.24,.9,.81);
+    for (let i=0;i<7;i++) bubble(t+.14+i*.12,310+i*94,.078);
+  });
+  const playClean = cue(t => {
+    bubble(t,540,.13);
+    ping(t+.07,988);
+    ping(t+.16,1480,.087);
+  });
 
-    const lowpass = c.createBiquadFilter();
-    lowpass.type = 'lowpass';
-    lowpass.frequency.value = 340;
+  const playRankTick = cue((t,n) => bubble(t,360 * 2**(n/6),.096,.086),.04);
+  const playRankLanding = cue(t => {
+    // Confetti cannon, then the creature's little whoop.
+    tone(t,.19,[310,90,65],.21,'triangle',.12);
+    rush(t,.32,[3750,1550,640],.29,.8,.16);
+    squeak(t+.07,.3,[310,435,810,870,700],.1);
+    for (let i=0;i<6;i++) bubble(t+.115+i*.047,630+Math.random()*630,.059);
+  });
+  const playStar = cue((t,i) => {
+    const hz = [660,831,988][i];
+    ping(t,hz,.138);
+    bubble(t,hz*.46,.085);
+  });
+  const playReveal = cue(t => {
+    rush(t,1.49,[500,1230,1620,450],.145,1.05,.72);
+    for (let i=0;i<5;i++) bubble(t+.31+i*.185,390+i*119,.052);
+  });
+  const playFailure = cue((t,noSpace) => {
+    if (noSpace) {
+      // Two soft knocks and a rubber toy squeezing into a tight space.
+      for (const dt of [0,.088]) tone(t+dt,.085,[320,155],.155,'triangle',.14);
+      squeak(t+.17,.32,[500,585,330,225,191],.086);
+    } else {
+      // A clock runs down and deflates.
+      tone(t,.075,[840,550],.086,'triangle');
+      tone(t+.112,.075,[690,510],.076,'triangle');
+      squeak(t+.18,.45,[370,330,284,180,155,178,142],.096);
+      rush(t+.26,.36,[1040,300],.123,1.7);
+    }
+  });
+  const playRevive = cue(t => {
+    squeak(t,.21,[135,210,260,510],.104);
+    [587,740,880,1175].forEach((n,i)=>ping(t+.1+i*.064,n,.094));
+  });
 
-    humG.gain.setValueAtTime(0.005, now);
-    humG.gain.linearRampToValueAtTime(0.095, now + 0.08);
-    humG.gain.exponentialRampToValueAtTime(0.001, now + dur);
+  return {unlock,dispose,silence,setMuted,isMuted:()=>muted,playUI,playPickup,playSnap,
+    playReturn,playPlace,playRefill,playWarning,playTool,playZap,playClearChime,playDebrisPop,
+    playRubberStroke,playSqueegee,playRunoff,playScrubber,playPowerWasher,playSprayTick,
+    playRugFlip,playFinalRinse,playClean,playRankTick,playRankLanding,playStar,playReveal,
+    playFailure,playRevive};
+}
 
-    hum.connect(lowpass);
-    lowpass.connect(humG);
-    humG.connect(c.destination);
-    hum.start(now);
-    hum.stop(now + dur + 0.02);
-
-    const src = c.createBufferSource();
-    src.buffer = noiseBuf;
-    const bp = c.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(1350, now);
-    bp.Q.value = 1.4;
-    const ng = c.createGain();
-    ng.gain.setValueAtTime(0.02, now);
-    ng.gain.linearRampToValueAtTime(0.22, now + 0.12);
-    ng.gain.exponentialRampToValueAtTime(0.001, now + dur);
-
-    src.connect(bp);
-    bp.connect(ng);
-    ng.connect(c.destination);
-    src.start(now);
-    src.stop(now + dur + 0.02);
-  }
-
-  function playPowerWasher(durationMs) {
-    const c = ensureContext();
-    if (!c) return;
-    const dur = (durationMs || 680) / 1000;
-    const now = c.currentTime;
-
-    // Crisp pressurized sizzling high-frequency water spray
-    const src = c.createBufferSource();
-    src.buffer = noiseBuf;
-    const hp = c.createBiquadFilter();
-    hp.type = 'bandpass';
-    hp.frequency.setValueAtTime(2400, now);
-    hp.frequency.linearRampToValueAtTime(3600, now + dur * 0.5);
-    hp.frequency.linearRampToValueAtTime(2100, now + dur);
-    hp.Q.value = 0.85;
-
-    const gain = c.createGain();
-    gain.gain.setValueAtTime(0.02, now);
-    gain.gain.linearRampToValueAtTime(0.32, now + 0.06);
-    gain.gain.setValueAtTime(0.28, now + dur * 0.78);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
-
-    src.connect(hp);
-    hp.connect(gain);
-    gain.connect(c.destination);
-    src.start(now);
-    src.stop(now + dur + 0.02);
-
-    [659.25, 880, 1174.66].forEach(function (freq, idx) {
-      const t = now + dur * 0.55 + idx * 0.06;
-      const osc = c.createOscillator();
-      const g = c.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, t);
-      g.gain.setValueAtTime(0.07, t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
-      osc.connect(g);
-      g.connect(c.destination);
-      osc.start(t);
-      osc.stop(t + 0.35);
-    });
-  }
-
-  function playRugFlip() {
-    const c = ensureContext();
-    if (!c) return;
-    const now = c.currentTime;
-
-    // Heavy soft textile whoosh + thump
-    const src = c.createBufferSource();
-    src.buffer = noiseBuf;
-    const lp = c.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(420, now);
-    lp.frequency.exponentialRampToValueAtTime(980, now + 0.28);
-    lp.frequency.exponentialRampToValueAtTime(280, now + 0.65);
-
-    const g = c.createGain();
-    g.gain.setValueAtTime(0.02, now);
-    g.gain.linearRampToValueAtTime(0.22, now + 0.25);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.68);
-    src.connect(lp);
-    lp.connect(g);
-    g.connect(c.destination);
-    src.start(now);
-    src.stop(now + 0.7);
-
-    // Soft landing thump onto stone patio
-    const thump = c.createOscillator();
-    const tg = c.createGain();
-    thump.type = 'sine';
-    thump.frequency.setValueAtTime(125, now + 0.55);
-    thump.frequency.exponentialRampToValueAtTime(52, now + 0.74);
-    tg.gain.setValueAtTime(0.18, now + 0.55);
-    tg.gain.exponentialRampToValueAtTime(0.001, now + 0.76);
-    thump.connect(tg);
-    tg.connect(c.destination);
-    thump.start(now + 0.55);
-    thump.stop(now + 0.78);
-  }
-
-  function playFinalRinse() {
-    const c = ensureContext();
-    if (!c) return;
-    const now = c.currentTime;
-    const src = c.createBufferSource();
-    src.buffer = noiseBuf;
-    const filt = c.createBiquadFilter();
-    filt.type = 'bandpass';
-    filt.frequency.setValueAtTime(520, now);
-    filt.frequency.exponentialRampToValueAtTime(2200, now + 0.78);
-    filt.frequency.exponentialRampToValueAtTime(860, now + 1.15);
-    filt.Q.value = 1.5;
-
-    const g = c.createGain();
-    g.gain.setValueAtTime(0.02, now);
-    g.gain.linearRampToValueAtTime(0.28, now + 0.16);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 1.15);
-    src.connect(filt);
-    filt.connect(g);
-    g.connect(c.destination);
-    src.start(now);
-    src.stop(now + 1.2);
-
-    [523.25, 659.25, 783.99, 987.77, 1046.5, 1318.5].forEach(function (freq, idx) {
-      const t = now + 0.38 + idx * 0.095;
-      const osc = c.createOscillator();
-      const og = c.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, t);
-      og.gain.setValueAtTime(0.085, t);
-      og.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
-      osc.connect(og);
-      og.connect(c.destination);
-      osc.start(t);
-      osc.stop(t + 0.58);
-    });
-  }
-
-  function playDebrisPop() {
-    const c = ensureContext();
-    if (!c) return;
-    const now = c.currentTime;
-    // Crisp wet suction pop when stubborn debris breaks loose from mud
-    const osc = c.createOscillator();
-    const g = c.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(240 + Math.random() * 55, now);
-    osc.frequency.exponentialRampToValueAtTime(590 + Math.random() * 90, now + 0.065);
-    g.gain.setValueAtTime(0.11, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
-    osc.connect(g);
-    g.connect(c.destination);
-    osc.start(now);
-    osc.stop(now + 0.105);
-  }
-
-  function playScrubTick() {
-    const c = ensureContext();
-    if (!c) return;
-    const now = c.currentTime;
-    // Short motor hum + foamy swirl pulse for continuous hands-on rotary scrubbing
-    const osc = c.createOscillator();
-    const og = c.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(102 + Math.random() * 14, now);
-    const lp = c.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(310, now);
-    og.gain.setValueAtTime(0.008, now);
-    og.gain.linearRampToValueAtTime(0.055, now + 0.025);
-    og.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
-    osc.connect(lp); lp.connect(og); og.connect(c.destination);
-    osc.start(now); osc.stop(now + 0.13);
-
-    const src = c.createBufferSource();
-    src.buffer = noiseBuf;
-    const bp = c.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(1250 + Math.random() * 420, now);
-    bp.Q.value = 1.1;
-    const ng = c.createGain();
-    ng.gain.setValueAtTime(0.01, now);
-    ng.gain.linearRampToValueAtTime(0.11, now + 0.03);
-    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
-    src.connect(bp); bp.connect(ng); ng.connect(c.destination);
-    src.start(now); src.stop(now + 0.13);
-  }
-
-  function playSprayTick() {
-    const c = ensureContext();
-    if (!c) return;
-    const now = c.currentTime;
-    // Layered organic pressurized water spray: crisp high-freq mist + warm low-freq water rush on wool
-    const src = c.createBufferSource();
-    src.buffer = noiseBuf;
-    const bp = c.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(2400 + Math.random() * 650, now);
-    bp.Q.value = 0.75;
-    const g = c.createGain();
-    g.gain.setValueAtTime(0.015, now);
-    g.gain.linearRampToValueAtTime(0.14, now + 0.022);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
-    src.connect(bp); bp.connect(g); g.connect(c.destination);
-    src.start(now); src.stop(now + 0.13);
-
-    const lowSrc = c.createBufferSource();
-    lowSrc.buffer = noiseBuf;
-    const lp = c.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(580 + Math.random() * 140, now);
-    const lg = c.createGain();
-    lg.gain.setValueAtTime(0.015, now);
-    lg.gain.linearRampToValueAtTime(0.11, now + 0.025);
-    lg.gain.exponentialRampToValueAtTime(0.001, now + 0.125);
-    lowSrc.connect(lp); lp.connect(lg); lg.connect(c.destination);
-    lowSrc.start(now); lowSrc.stop(now + 0.135);
-  }
-
-  function playSqueegeeDragTick(speed01) {
-    const c = ensureContext();
-    if (!c) return;
-    const now = c.currentTime;
-    const sp = Math.max(0.15, Math.min(1, speed01 || 0.5));
-    const src = c.createBufferSource();
-    src.buffer = noiseBuf;
-    const bp = c.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(520 + sp * 920, now);
-    bp.Q.value = 1.9;
-    const g = c.createGain();
-    g.gain.setValueAtTime(0.01, now);
-    g.gain.linearRampToValueAtTime(0.09 + sp * 0.11, now + 0.02);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.105);
-    src.connect(bp); bp.connect(g); g.connect(c.destination);
-    src.start(now); src.stop(now + 0.115);
-  }
-
-  return {
-    unlock: unlock,
-    dispose: dispose,
-    setMuted: setMuted,
-    isMuted: isMuted,
-    playPickup: playPickup,
-    playPlace: playPlace,
-    playClearChime: playClearChime,
-    playDebrisPop: playDebrisPop,
-    playScrubTick: playScrubTick,
-    playSprayTick: playSprayTick,
-    playSqueegeeDragTick: playSqueegeeDragTick,
-    playSqueegee: playSqueegee,
-    playRubberStroke: playRubberStroke,
-    playRunoff: playRunoff,
-    playScrubber: playScrubber,
-    playPowerWasher: playPowerWasher,
-    playRugFlip: playRugFlip,
-    playFinalRinse: playFinalRinse
-  };
-})();
+export default createSoundEffects();

@@ -2,13 +2,18 @@ import Assets from './assets';
 import Tex from './textures';
 import Engine from './engine';
 import Audio from './audio';
-import { KEY, dayNumber, GIFTS, dailyStatus, claimGift, nextOrder, unlocked, readProfile, saveProfile } from './profile';
+import { KEY, nextOrder, unlocked, readProfile, resetProfile, saveProfile } from './profile';
+
+export function displayScore(container, score) {
+  container.querySelector('span').textContent = score < 100000 ? score.toLocaleString('en-US') :
+    score < 1000000 ? Math.floor(score/1000)+'K' : Math.floor(score/1000000)+'M';
+  container.setAttribute('aria-label','Total score '+score);
+}
 
 export function createLobby(find, listen, preview, dialogs, enter) {
   const levels = Engine.PRESET_ORDER;
   const home = find('home');
   const settings = find('settings-modal');
-  const gift = find('gift-modal');
   const gallery = find('gallery-modal');
   const play = find('play');
   let storage;
@@ -16,7 +21,6 @@ export function createLobby(find, listen, preview, dialogs, enter) {
   const profile = readProfile(storage);
   let resumeId;
   let ready = false;
-  let date = dayNumber();
   const url = key => Laya.URL.formatURL(Assets.MANIFEST[key]);
 
   function save() {
@@ -45,32 +49,11 @@ export function createLobby(find, listen, preview, dialogs, enter) {
 
   function decorate() {
     find('brush').src = url('scrubberBody');
-    for (let i = 0; i < 34; i++) {
-      const foam = new Image();
-      foam.src = url('foamSuds');
-      const size = 9 + i * 7 % 11;
-      foam.style.cssText = 'left:' + (59 - i * .92 + i * 5 % 12) + '%;top:' + (i * 3.1 - 7) +
-        '%;width:' + size + '%;height:' + size + '%;transform:rotate(' + i * 71 + 'deg)';
-      find('suds').append(foam);
-    }
     home.style.setProperty('--floor', 'url("' + url('homeFloor') + '")');
   }
 
-  function rewards() {
-    const { ready, index } = dailyStatus(profile);
-    find('daily').classList.toggle('ready', ready);
-    find('daily').setAttribute('aria-label', ready ? 'Daily gift available' : 'Daily gift');
-    if (gift.hidden) return;
-    const bolt = find('boost').querySelector('svg').outerHTML;
-    find('calendar').innerHTML = GIFTS.map((count, i) => {
-      const cls = i < index || (!ready && i === index) ? 'claimed' : i === index ? 'today' : '';
-      return '<div class="' + cls + '">Day ' + (i + 1) + '<b>' + bolt + '×' + count + '</b></div>';
-    }).join('');
-    find('claim').textContent = ready ? 'Claim ×' + GIFTS[index] : 'Done';
-  }
-
   function selectedLevel() {
-    return resumeId || nextOrder(profile) || levels[0];
+    return resumeId || profile.run?.state.presetId || profile.currentOrder || nextOrder(profile) || levels[0];
   }
 
   function orders() {
@@ -109,24 +92,24 @@ export function createLobby(find, listen, preview, dialogs, enter) {
   function show(resume) {
     resumeId = resume;
     home.hidden = false;
+    displayScore(find('home-score'),profile.totalScore);
     const preset = Engine.PRESETS[selectedLevel()];
-    find('hero-clean').src = url('rug_' + preset.rug + '_front_clean');
     const spill = find('hero-dirty');
     if (ready && spill.dataset.level !== String(preset.levelNum)) {
+      const portrait = Tex.createRugCanvas(preset.rug,512,preset.levelNum);
+      find('hero-clean').getContext('2d').drawImage(portrait,0,0);
       Tex.paintSpill(spill, preset.dirtTheme, preset.levelNum);
       spill.dataset.level = preset.levelNum;
     }
     play.disabled = !ready;
-    find('orders').disabled = !ready;
     const label = 'Level ' + preset.levelNum;
     find('play-label').textContent = ready ? label : 'Loading…';
     play.setAttribute('aria-label', label + ', ' + preset.name);
-    rewards();
   }
 
   function start(id) {
     if (!ready || !unlocked(profile, id)) return;
-    Audio.unlock();
+    Audio.playUI('start');
     const begin = () => {
       home.hidden = true;
       enter(id, id === resumeId);
@@ -136,26 +119,25 @@ export function createLobby(find, listen, preview, dialogs, enter) {
   }
 
   listen(play, 'click', () => start(selectedLevel()));
-  listen(find('orders'), 'click', orders);
   listen(find('rug-card-list'), 'click', e => {
     const button = e.target.closest('button');
     if (button) start(button.dataset.order);
   });
-  listen(find('btn-close-gallery'), 'click', () => dialogs.close(gallery));
-  listen(find('daily'), 'click', () => { dialogs.open(gift); rewards(); });
-  listen(find('claim'), 'click', () => {
-    if (!dailyStatus(profile).ready) { dialogs.close(gift); return; }
-    claimGift(profile);
-    save();
-    rewards();
-    Audio.playClearChime(2, 2);
+  function dismiss(modal) {
+    Audio.playUI('back');
+    dialogs.close(modal);
+  }
+  listen(find('btn-close-gallery'), 'click', () => dismiss(gallery));
+  listen(find('settings'), 'click', () => {
+    Audio.playUI();
+    dialogs.open(settings);
   });
-  listen(find('settings'), 'click', () => dialogs.open(settings));
-  listen(find('settings-close'), 'click', () => dialogs.close(settings));
-  for (const modal of [settings, gift, gallery]) listen(modal, 'click', e => {
-    if (e.target === modal) dialogs.close(modal);
+  listen(find('settings-close'), 'click', () => dismiss(settings));
+  for (const modal of [settings, gallery]) listen(modal, 'click', e => {
+    if (e.target === modal) dismiss(modal);
   });
   listen(find('vibration'), 'click', () => {
+    Audio.playUI();
     profile.vibration = !profile.vibration;
     settingsState();
     save();
@@ -165,16 +147,21 @@ export function createLobby(find, listen, preview, dialogs, enter) {
     profile.muted = !profile.muted;
     settingsState();
     save();
-    Audio.playPickup();
+    Audio.playUI();
   });
-  listen(window, 'focus', () => rewards());
-  listen(document, 'visibilitychange', () => { if (!document.hidden) rewards(); });
   settingsState();
   decorate();
   show();
   if (preview) home.hidden = true;
   return {
-    profile, save, show, orders, vibrate,
+    profile, save, show, orders, vibrate, selectedLevel,
+    reset() {
+      if (!resetProfile(preview ? undefined : storage, profile)) return false;
+      settingsState();
+      find('session-note').hidden = !!storage;
+      return true;
+    },
+    animateSuds: Tex.createHomeFoam(find('suds'), () => ready),
     sync(event) {
       if (preview || event.key !== KEY || !event.newValue || event.storageArea !== storage) return false;
       Object.assign(profile, readProfile(storage));
@@ -182,12 +169,6 @@ export function createLobby(find, listen, preview, dialogs, enter) {
       if (!home.hidden) show(resumeId);
       if (!gallery.hidden) orders();
       return true;
-    },
-    refreshDate() {
-      if (date !== dayNumber()) {
-        date = dayNumber();
-        rewards();
-      }
     },
     loaded() { ready = true; if (!preview) show(); }
   };
