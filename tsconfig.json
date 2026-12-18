@@ -2,6 +2,7 @@
   "compilerOptions": {
     "module": "es6",
     "target": "es6",
+    "lib": ["ES2018", "DOM", "DOM.Iterable"],
     "allowJs": true,
     "strict": true,
     "strictNullChecks": false,

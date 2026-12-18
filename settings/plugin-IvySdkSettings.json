@@ -1,0 +1,31 @@
+{
+  "forcePlatform": "tt",
+  "tt": {
+    "enable": true,
+    "appName": "Rug Wash",
+    "appId": "",
+    "channel": "TT",
+    "versionCode": "1",
+    "versionName": "1.0.0",
+    "packageName": "",
+    "gravityAccessToken": "",
+    "debug": false,
+    "bannerAds": [],
+    "interstitialAds": [],
+    "rewardedAds": [
+      { "tag": "rugwash_video", "adUnitId": "", "adIntervals": 0 }
+    ]
+  },
+  "features": {
+    "ads": true,
+    "analytics": true,
+    "gravity": true,
+    "attribution": true,
+    "payment": false,
+    "remoteConfig": false,
+    "cloudSave": false
+  },
+  "endpoints": {
+    "revisitRewardApi": "https://ttgift.ivymobile.com/api/v1/reward/grant"
+  }
+}

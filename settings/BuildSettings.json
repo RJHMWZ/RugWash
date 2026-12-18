@@ -1,5 +1,6 @@
 {
     "name": "RugWash",
+    "bytedancegame": { "appid": "" },
     "startupScene": "res://9b931ecf-fde9-44dd-acf3-15f8dc807965",
     "alwaysIncluded": [
         "res://6af0db2d-73fc-4f40-90ed-7d920c2a2698",
@@ -19,7 +20,10 @@
         "res://eb095b8b-64e5-4869-a8eb-8338c011abde",
         "res://42928d16-ee39-465a-9e33-b86130fb324a",
         "res://65185dfd-237c-4217-9a1f-ff758b8a05df",
-        "res://fdca8631-ece8-4496-b6e1-63efe93a70e8"
+        "res://fdca8631-ece8-4496-b6e1-63efe93a70e8",
+        "res://36037414-0075-42e0-8937-dc6fd3ce936d",
+        "res://35af7040-c060-4d1a-b61c-6305ac18e6e9",
+        "res://81d607cb-8b65-4ce9-b0ba-5cbda718e713"
     ],
     "keepTextureSourceFile": true
 }

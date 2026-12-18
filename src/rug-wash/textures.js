@@ -1,6 +1,7 @@
 /* Procedural High-Craft Organic Textures & Tools for Rug Wash v2
    Automatically uses RugWashAssets images when present in the project resources, with rich procedural fallbacks. */
 import Assets from './assets';
+import { HOME_SWEEP } from './viewport';
 
 export default (function () {
 
@@ -172,7 +173,7 @@ export default (function () {
 
     const sheet = getAsset('oddRugs');
     if (sheet && level >= 1) {
-      const w = sheet.naturalWidth / 4, h = sheet.naturalHeight / 3;
+      const w = (sheet.naturalWidth || sheet.width) / 4, h = (sheet.naturalHeight || sheet.height) / 3;
       const n = (level - 1) % 12;
       const cycle = Math.floor((level - 1) / 12);
       if (restored || cycle) ctx.filter = 'hue-rotate(' + (cycle * 83) + 'deg) saturate(' +
@@ -627,7 +628,7 @@ export default (function () {
     if (mudTile) {
       ctx.save();
       ctx.globalAlpha = finale ? (tKey === 'back' ? 0.44 : 0.50) : (tKey === 'back' ? 0.10 : 0.09);
-      const pat = ctx.createPattern(mudTile, 'repeat');
+      const pat = ctx.createPattern?.(mudTile, 'repeat') || '#77554a';
       ctx.fillStyle = pat;
       ctx.fillRect(0, 0, size, size);
       ctx.restore();
@@ -670,7 +671,7 @@ export default (function () {
       if (foamTex) {
         const foamLayer = createCanvas(size, size);
         const fctx = foamLayer.getContext('2d');
-        const pat = fctx.createPattern(foamTex, 'repeat');
+        const pat = fctx.createPattern?.(foamTex, 'repeat') || '#e9f5fa';
         fctx.save();
         fctx.scale(0.68, 0.68);
         fctx.fillStyle = pat;
@@ -742,6 +743,22 @@ export default (function () {
       ctx.restore();
     }
 
+    if (finale) {
+      // A cool, foamy veil breaks apart along with the film as the jet passes.
+      ctx.fillStyle='#3120673b';
+      ctx.fillRect(0,0,size,size);
+      const sud = bubbleSprite();
+      for (let i=0;i<40;i++) {
+        const x=rng()*size, y=rng()*size;
+        for (let k=0;k<7;k++) {
+          const d = size*(.008+rng()*.038);
+          ctx.globalAlpha=.32+rng()*.47;
+          ctx.drawImage(sud,x+(rng()-.5)*size*.1,y+(rng()-.5)*size*.06,d,d);
+        }
+      }
+      ctx.globalAlpha = 1;
+    }
+
     // 4. Fine lingering micro-bubbles clinging to soaked wool fibers
     const bubbleCount = finale ? 95 : 65;
     for (let i = 0; i < bubbleCount; i++) {
@@ -764,10 +781,11 @@ export default (function () {
   // The atlas contains grime alone. The carpet always comes from the clean layer.
   function spillRegion(atlas, theme) {
     const tile = { swamp:0, moss:1, wine:2, back:3, back_seep:3 }[theme] ?? 0;
-    const half = atlas.naturalWidth / 2;
+    const half = (atlas.naturalWidth || atlas.width) / 2;
     return { x:(tile%2)*half+3, y:Math.floor(tile/2)*half+3, size:half-6 };
   }
 
+  let spillMask;
   function paintSpill(canvas, theme, level) {
     const atlas = getAsset('spills');
     if (!atlas) return;
@@ -783,6 +801,15 @@ export default (function () {
 
     // Thin the deposit across the woven border and center motif. Only the
     // spill rotates; its mask is anchored to the rug in normalized coordinates.
+    // The lobby and board use the same normalized mask. Keep only this level.
+    if (spillMask?.level !== level) spillMask = {level, canvas:buildSpillMask(level)};
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-in';
+    ctx.drawImage(spillMask.canvas,0,0,size,size);
+    ctx.restore();
+  }
+
+  function buildSpillMask(level) {
     const n = 192;
     const mask = createCanvas(n,n);
     const g = mask.getContext('2d');
@@ -800,10 +827,7 @@ export default (function () {
       }
     }
     g.putImageData(pixels,0,0);
-    ctx.save();
-    ctx.globalCompositeOperation = 'destination-in';
-    ctx.drawImage(mask,0,0,size,size);
-    ctx.restore();
+    return mask;
   }
 
   function createMudLayers(dirtGrid, size, seed, dirtTheme, side, level = 1) {
@@ -956,7 +980,8 @@ export default (function () {
     }
 
     if (thickPts.length > 0) {
-      const mW = 256;
+      const mW = S <= 640 ? 160 : 256;
+      const noiseScale = 256 / mW;
       const maskCanvas = createCanvas(mW, mW);
       const mctx = maskCanvas.getContext('2d');
       const mImg = mctx.createImageData(mW, mW);
@@ -983,14 +1008,15 @@ export default (function () {
             const r2 = bl.r * bl.r;
             if (d2 < r2 * 2.2) field += Math.exp(-d2 / (r2 * 0.56));
           }
-          const warp = (fbm(x / 18, y / 18, s + 313, 4) - 0.5) * 0.62;
-          const fine = (fbm(x / 5.5, y / 5.5, s + 719, 3) - 0.5) * 0.26;
+          const nx = x*noiseScale, ny = y*noiseScale;
+          const warp = (fbm(nx / 18, ny / 18, s + 313, 4) - 0.5) * 0.62;
+          const fine = (fbm(nx / 5.5, ny / 5.5, s + 719, 3) - 0.5) * 0.26;
           const val = field + warp + fine;
 
           const idx = (y * mW + x) * 4;
           if (val > 0.44) {
             const edgeBlend = Math.min(1, (val - 0.44) / 0.15);
-            const crackNoise = fbm(x / 7, y / 7, s + 997, 3);
+            const crackNoise = fbm(nx / 7, ny / 7, s + 997, 3);
             const isRim = val < 0.55;
             let rCol, gCol, bCol;
 
@@ -1051,9 +1077,9 @@ export default (function () {
     const lab = getAsset('homeFloor');
     if (lab) {
       // Take just the tiled center so the props stay on the menu.
-      const crop = Math.min(lab.naturalWidth,lab.naturalHeight*.5);
+      const crop = Math.min((lab.naturalWidth || lab.width),(lab.naturalHeight || lab.height)*.5);
       const scale = crop / Math.max(w,h);
-      ctx.drawImage(lab,(lab.naturalWidth-w*scale)/2,(lab.naturalHeight-h*scale)/2,w*scale,h*scale,0,0,w,h);
+      ctx.drawImage(lab,((lab.naturalWidth || lab.width)-w*scale)/2,((lab.naturalHeight || lab.height)-h*scale)/2,w*scale,h*scale,0,0,w,h);
       ctx.fillStyle = '#170d4c59';
       ctx.fillRect(0,0,w,h);
       return canvas;
@@ -1062,9 +1088,9 @@ export default (function () {
     if (extBg) {
       // Cool the wash bay without tinting the revealed carpet.
       ctx.filter = "saturate(55%)";
-      const scale = Math.max(w / extBg.naturalWidth, h / extBg.naturalHeight);
-      const dw = extBg.naturalWidth * scale;
-      const dh = extBg.naturalHeight * scale;
+      const scale = Math.max(w / (extBg.naturalWidth || extBg.width), h / (extBg.naturalHeight || extBg.height));
+      const dw = (extBg.naturalWidth || extBg.width) * scale;
+      const dh = (extBg.naturalHeight || extBg.height) * scale;
       ctx.drawImage(extBg, (w - dw) * 0.5, (h - dh) * 0.5, dw, dh);
       ctx.filter = "none";
       ctx.fillStyle = 'rgba(75,117,149,.18)';
@@ -1109,6 +1135,10 @@ export default (function () {
 
   // Sprite cache for whipped creamy foam clouds
   const foamSpriteCache = new Map();
+  // RGBA backing stores dominate the cache. Evict cold sprites instead of
+  // periodically dropping every tray piece and rebuilding them on the next frame.
+  const MAX_FOAM_PIXELS = 1536 * 1024;
+  let foamPixels = 0;
 
   function buildFoamPuffs(cells, cellSize, seed, boardLocked) {
     const cellSet = {};
@@ -1279,16 +1309,19 @@ export default (function () {
     }
   }
 
-  // The narrow canvas moves with the brush via the same CSS transform.
+  // Both renderers centre this strip on the brush. Keep the opaque core of
+  // every puff on the sloping mask edge, including at the ends of the strip.
   function createHomeFoam(canvas, visible) {
     const ctx = canvas.getContext('2d');
     const size = canvas.height;
-    const clumps = Array.from({length:34}, (_, i) => {
-      const width = 9 + i * 7 % 11;
+    const count = 34;
+    const clumps = Array.from({length:count}, (_, i) => {
+      const y = i / (count-1);
+      const offset = HOME_SWEEP.tilt * (1-2*y);
+      const jitter = (i * 5 % 9 - 4) * .006;
       return {
-        cx:(61 - i * .68 + i * 5 % 9 + width / 2 - 35) * size / 100,
-        cy:(i * 3.1 - 7 + width / 2) * size / 100,
-        diameter:width * size / 100, angle:i * 71 * Math.PI / 180,
+        cx:canvas.width/2 + (offset+jitter)*size, cy:y*size,
+        diameter:(11 + i * 7 % 9) * size / 100, angle:i * 71 * Math.PI / 180,
         origR:i, origC:0
       };
     });
@@ -1323,7 +1356,12 @@ export default (function () {
       : cells;
     const tintKey = soapTint || 'white';
     const key = ordered.map(function (p) { return p[0] + '_' + p[1]; }).join('|') + '@' + Math.round(cellSize) + '@' + seed + '@' + (boardLocked ? 'BL' : 'P') + '@' + tintKey + '@' + (extFoamTex ? 'v3' : 'p3');
-    if (foamSpriteCache.has(key)) return foamSpriteCache.get(key);
+    const cached = foamSpriteCache.get(key);
+    if (cached) {
+      foamSpriteCache.delete(key);
+      foamSpriteCache.set(key,cached);
+      return cached;
+    }
 
     const geom = buildFoamPuffs(ordered, cellSize, seed, boardLocked);
     const pad = Math.ceil(cellSize * 0.46);
@@ -1372,12 +1410,12 @@ export default (function () {
 
     if (extFoamTex) {
       bctx.save();
-      const pat = bctx.createPattern(extFoamTex, 'repeat');
-      const scale = Math.max(0.22, (cellSize * 2.55) / extFoamTex.naturalWidth);
+      const pat = bctx.createPattern?.(extFoamTex, 'repeat') || '#eeffff';
+      const scale = Math.max(0.22, (cellSize * 2.55) / (extFoamTex.naturalWidth || extFoamTex.width));
       const texRng = makeRng((seed || 777) + 991);
       // Lock UV to board coordinates when boardLocked so adding/merging pieces NEVER shifts existing foam texture!
-      const baseOffX = texRng() * extFoamTex.naturalWidth;
-      const baseOffY = texRng() * extFoamTex.naturalHeight;
+      const baseOffX = texRng() * (extFoamTex.naturalWidth || extFoamTex.width);
+      const baseOffY = texRng() * (extFoamTex.naturalHeight || extFoamTex.height);
       const offX = boardLocked ? (baseOffX + (geom.minC * cellSize) / scale) : baseOffX;
       const offY = boardLocked ? (baseOffY + (geom.minR * cellSize) / scale) : baseOffY;
       bctx.scale(scale, scale);
@@ -1496,7 +1534,13 @@ export default (function () {
       edges:foamEdges(geom.centers, seed, cellSize),
       bubbles:foamBubbles(geom.centers, seed, cellSize)
     };
-    if (foamSpriteCache.size > 90) foamSpriteCache.clear();
+    while (foamSpriteCache.size && (foamPixels+w*h > MAX_FOAM_PIXELS || foamSpriteCache.size >= 40)) {
+      const first = foamSpriteCache.keys().next().value;
+      const old = foamSpriteCache.get(first).canvas;
+      foamPixels -= old.width*old.height;
+      foamSpriteCache.delete(first);
+    }
+    foamPixels += w*h;
     foamSpriteCache.set(key, result);
     return result;
   }
@@ -1630,10 +1674,12 @@ export default (function () {
   }
 
   // 2026-12-04：局部坐标 +X 是推行方向。湿绒、水脊和越边水流共享同一接触线。
-  function drawWetPile(ctx, cell, distance, fade) {
-    if (distance <= 0) return;
-    ctx.save();
-    ctx.globalAlpha = fade;
+  // Crop the trail at the blade instead of stroking 19 dashed paths per frame.
+  function createWetPile() {
+    const cell = 128, distance = cell*8;
+    const strip = createCanvas(distance,cell);
+    const ctx = strip.getContext('2d');
+    ctx.translate(0,cell/2);
     ctx.fillStyle = 'rgba(31,53,58,.06)';
     ctx.fillRect(0, -cell * 0.48, distance, cell * 0.96);
     ctx.beginPath();
@@ -1651,6 +1697,16 @@ export default (function () {
       ctx.lineTo(distance, y + cell * 0.012 * Math.sin(i));
       ctx.stroke();
     }
+    return strip;
+  }
+
+  let wetPile;
+  function drawWetPile(ctx, cell, distance, fade) {
+    if (distance <= 0 || fade <= 0) return;
+    if (!wetPile) wetPile = createWetPile();
+    ctx.save();
+    ctx.globalAlpha = fade;
+    ctx.drawImage(wetPile,0,0,wetPile.height*distance/cell,wetPile.height,0,-cell*.5,distance,cell);
     ctx.restore();
   }
 
@@ -1754,7 +1810,7 @@ export default (function () {
 
     if (mudTile && isDirty) {
       ctx.save();
-      const pat = ctx.createPattern(mudTile, 'repeat');
+      const pat = ctx.createPattern?.(mudTile, 'repeat') || '#77554a';
       const tileScale = 1 / (cell * 2.4);
       ctx.translate(spread * 0.45, 0);
       ctx.scale(tileScale, tileScale);
@@ -1912,6 +1968,88 @@ export default (function () {
     ctx.restore();
   }
 
+  // Keep the moving joint and pressure animation independent of the artwork.
+  // A single pair of small sprites covers every theme, row and column.
+  let bladeHead, bladeArm;
+  function prepareSqueegee(theme) {
+    getTintedFoams(theme);
+    if (bladeHead) return;
+    const density = 160;
+    bladeHead = createCanvas(density, density*1.5);
+    bladeArm = createCanvas(density*5.5, density*1.5);
+    let ctx = bladeHead.getContext('2d');
+    ctx.scale(density,density);
+    ctx.translate(.8,.75);
+    function plate(x, y, width, height, radius, fill) {
+      roundRect(ctx,x,y,width,height,radius);
+      ctx.fillStyle = fill;
+      ctx.fill();
+    }
+    const spread = .625;
+    // White microfiber skirt, dark rubber lip, and a glossy enamel cover.
+    plate(-.69,-spread,.72,2*spread,.13,'#113952');
+    plate(-.66,-spread+.03,.64,2*spread-.06,.11,'#fffdf3');
+    for (let j=-5; j<=5; j++) {
+      plate(-.68,j*.094-.039,.15,.079,.036,j%2 ? '#d5e9ec' : '#fffcf2');
+    }
+    plate(-.57,-.54,.49,1.08,.09,'#09425c');
+    const enamel = ctx.createLinearGradient(-.55,0,-.10,0);
+    enamel.addColorStop(0,'#00889d');
+    enamel.addColorStop(.32,'#61f6ef');
+    enamel.addColorStop(.55,'#12cddd');
+    enamel.addColorStop(1,'#07768d');
+    plate(-.53,-.505,.415,1.01,.055,enamel);
+    for (const y of [-.46,.385]) plate(-.49,y,.32,.075,.03,'#ffdc5b');
+
+    ctx = bladeArm.getContext('2d');
+    ctx.scale(density,density);
+    ctx.translate(.25,.75);
+    const grip = getAsset('cleanerGrip');
+    const stem = 1.55;
+    if (grip) {
+      const height = 3.35*(grip.naturalHeight || grip.height)/(grip.naturalWidth || grip.width);
+      ctx.drawImage(grip,stem,-height*.53,3.35,height);
+    }
+    const pole = ctx.createLinearGradient(0,-.09,0,.09);
+    pole.addColorStop(0,'#35495b');
+    pole.addColorStop(.36,'#fff');
+    pole.addColorStop(.68,'#aacdd4');
+    pole.addColorStop(1,'#294858');
+    plate(0,-.112,stem+1.08,.224,.04,'#203f50');
+    plate(0,-.082,stem+1.08,.164,.035,pole);
+    plate(.02,-.15,.45,.30,.06,'#073e59');
+    plate(.08,-.11,.30,.22,.04,'#ffbe32');
+    for (const [radius, color] of [[.194,'#12384e'],[.147,'#ffee8c'],[.086,'#ef9121']]) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(0,0,radius,0,Math.PI*2);
+      ctx.fill();
+    }
+  }
+
+  // Submit the first translucent, textured and clipped draws before play.
+  // Keep the scratch surface separate from the board and avoid a CPU readback.
+  function warmSqueegee(theme) {
+    prepareSqueegee(theme);
+    const scratch = createCanvas(640,360);
+    const ctx = scratch.getContext('2d');
+    ctx.translate(390,158);
+    const cell = 104;
+    drawRunoff(ctx,cell,{life:.5,load:.74,maxLife:2},theme,0);
+    ctx.beginPath();
+    ctx.rect(-380,-130,600,300);
+    ctx.clip();
+    for (const progress of [.02,.55,1.02]) {
+      const entering = progress === .02;
+      drawWorkingSqueegee(ctx,cell,{
+        type:'row',index:2,progress,rawProgress:entering ? .013 : progress*.7,
+        lift:entering ? .8 : 0,load:progress
+      },null,9,theme);
+    }
+    drawWetPile(ctx,cell,160,.84);
+    createImageBitmap(scratch).then(image=>image.close()).catch(()=>{});
+  }
+
   function drawWorkingSqueegee(ctx, cell, stroke, tint, reachCells, theme) {
     const travel = Math.max(0, Math.min(1, stroke.progress));
     const lift = stroke.lift;
@@ -1955,7 +2093,7 @@ export default (function () {
 
       if (mudTile && stroke.load > 0.08) {
         ctx.save();
-        const pat = ctx.createPattern(mudTile, 'repeat');
+        const pat = ctx.createPattern?.(mudTile, 'repeat') || '#77554a';
         const tileScale = 1 / (cell * 2.2);
         // 纹理随推子推进实时向前滚动翻涌！
         ctx.translate(travel * 1.65, Math.sin(travel * 10) * 0.08);
@@ -2002,30 +2140,13 @@ export default (function () {
       }
     }
 
-    // In cell units, x=0 follows the exact foam and dirt removal boundary.
-    function plate(x, y, width, height, radius, fill) {
-      roundRect(ctx,x,y,width,height,radius);
-      ctx.fillStyle = fill;
-      ctx.fill();
-    }
+    // Blade contact stays at x=0 as the rubber compresses.
     const spread = .58 + .045 * pressure;
-    plate(-.65 + lift*.15, -spread+.08+lift*.16, .73, spread*2, .13, 'rgba(17,34,42,.38)');
+    roundRect(ctx,-.65+lift*.15,-spread+.08+lift*.16,.73,spread*2,.13);
+    ctx.fillStyle = 'rgba(17,34,42,.38)';
+    ctx.fill();
     ctx.translate(-lift*.10,-lift*.09);
-
-    // White microfiber skirt, dark rubber lip, and a glossy enamel cover.
-    plate(-.69,-spread,.72,2*spread,.13,'#113952');
-    plate(-.66,-spread+.03,.64,2*spread-.06,.11,'#fffdf3');
-    for (let j=-5; j<=5; j++) {
-      plate(-.68,j*.094-.039,.15,.079,.036,j%2 ? '#d5e9ec' : '#fffcf2');
-    }
-    plate(-.57,-.54,.49,1.08,.09,'#09425c');
-    const enamel = ctx.createLinearGradient(-.55,0,-.10,0);
-    enamel.addColorStop(0,'#00889d');
-    enamel.addColorStop(.32,'#61f6ef');
-    enamel.addColorStop(.55,'#12cddd');
-    enamel.addColorStop(1,'#07768d');
-    plate(-.53,-.505,.415,1.01,.055,enamel);
-    for (const y of [-.46,.385]) plate(-.49,y,.32,.075,.03,'#ffdc5b');
+    ctx.drawImage(bladeHead,-.8,-1.2*spread,1,2.4*spread);
 
     // The glove follows the head; extend only the sleeve past the edge of the board.
     ctx.translate(-.34,0);
@@ -2039,30 +2160,18 @@ export default (function () {
     const gripWidth = 3.35;
     const stem = 1.55;
     if (grip) {
-      const gripHeight = gripWidth * grip.naturalHeight / grip.naturalWidth;
+      const gripHeight = gripWidth * (grip.naturalHeight || grip.height) / (grip.naturalWidth || grip.width);
       const top = -gripHeight * .53;
       const sleeve = reachCells - stem - gripWidth;
       if (sleeve > 0) {
-        ctx.drawImage(grip,grip.naturalWidth*.93,0,grip.naturalWidth*.05,grip.naturalHeight,
+        ctx.drawImage(grip,(grip.naturalWidth || grip.width)*.93,0,(grip.naturalWidth || grip.width)*.05,(grip.naturalHeight || grip.height),
           stem+gripWidth-.02,top,sleeve+.02,gripHeight);
       }
-      ctx.drawImage(grip,stem,top,gripWidth,gripHeight);
+    } else {
+      ctx.fillStyle = "#35495b";
+      ctx.fillRect(0,-.08,reachCells,.16);
     }
-    const pole = ctx.createLinearGradient(0,-.09,0,.09);
-    pole.addColorStop(0,'#35495b');
-    pole.addColorStop(.36,'#fff');
-    pole.addColorStop(.68,'#aacdd4');
-    pole.addColorStop(1,'#294858');
-    plate(0,-.112,grip ? stem+1.08 : reachCells,.224,.04,'#203f50');
-    plate(0,-.082,grip ? stem+1.08 : reachCells,.164,.035,pole);
-    plate(.02,-.15,.45,.30,.06,'#073e59');
-    plate(.08,-.11,.30,.22,.04,'#ffbe32');
-    for (const [radius, color] of [[.194,'#12384e'],[.147,'#ffee8c'],[.086,'#ef9121']]) {
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.arc(0,0,radius,0,Math.PI*2);
-      ctx.fill();
-    }
+    ctx.drawImage(bladeArm,-.25,-.75,5.5,1.5);
     ctx.restore();
   }
 
@@ -2132,7 +2241,7 @@ export default (function () {
     const extSq = getAsset('squeegee');
     if (extSq) {
       const drawW = halfL * 2;
-      const drawH = Math.min(drawW * (extSq.naturalHeight / extSq.naturalWidth), orientation === 'grand' ? 420 : 320);
+      const drawH = Math.min(drawW * ((extSq.naturalHeight || extSq.height) / (extSq.naturalWidth || extSq.width)), orientation === 'grand' ? 420 : 320);
       ctx.drawImage(extSq, -halfL, -drawH + 8, drawW, drawH);
       ctx.restore();
       return;
@@ -2474,6 +2583,184 @@ export default (function () {
   }
 
   // A lost googly eye, partly submerged until the brush throws it free.
+  // Painted at a fixed scale, then reused for every frame of the free rinse.
+  let nozzleArt, chargeArt;
+  function rinseNozzle() {
+    if (nozzleArt) return nozzleArt;
+    const art = nozzleArt = createCanvas(260,548);
+    const g = art.getContext('2d');
+    g.scale(2,2);
+    g.translate(65,6);
+    function sleeve(y,w,h,r,colors,outline=5) {
+      const enamel = g.createLinearGradient(-w/2,0,w/2,0);
+      colors.forEach((c,i)=>enamel.addColorStop(i/(colors.length-1),c));
+      roundRect(g,-w/2,y,w,h,r);
+      g.fillStyle = enamel;
+      g.fill();
+      g.strokeStyle = '#241044';
+      g.lineWidth = outline;
+      g.stroke();
+    }
+    const rubber = ['#281d59','#634088','#3c286a','#1f1748'];
+    const chrome = ['#4391bd','#f7ffff','#95e8ff','#3076ab','#99edff'];
+    const candy = ['#cd165c','#ff9ccc','#ff3985','#ee1670','#ac135e'];
+    const gold = ['#f68a14','#fff7a1','#ffdb38','#ff931c','#fc6920'];
+    const body = ['#0187b9','#66fff8','#13e6ee','#00adce','#056bad'];
+    sleeve(194,46,66,13,rubber);
+    sleeve(160,64,76,13,body);
+    sleeve(221,58,14,6,chrome,4);
+    for (let i=0;i<3;i++) sleeve(170+i*15,67,13,6,rubber,3);
+    sleeve(49,98,117,34,body,7);
+    sleeve(142,83,24,11,gold);
+    sleeve(10,62,48,8,chrome);
+    sleeve(1,79,23,8,gold);
+    sleeve(40,111,42,13,candy,7);
+    for (let i=-2;i<=2;i++) {
+      roundRect(g,i*19-4,48,8,25,4);
+      g.fillStyle='#81104f9e';
+      g.fill();
+    }
+    g.fillStyle='#fff9';
+    roundRect(g,-42,89,7,35,4);
+    g.fill();
+    return art;
+  }
+
+  function lightningBubble() {
+    if (chargeArt) return chargeArt;
+    const art = chargeArt = createCanvas(156,156);
+    const g = art.getContext('2d');
+    g.translate(78,78);
+    const film = g.createRadialGradient(-9,-11,3,0,0,65);
+    for (const [stop,c] of [[0,'#1e3cbbcf'],[.54,'#034dceea'],[.76,'#00c7ff'],[.91,'#73fff9'],[1,'#ae5afb']]) {
+      film.addColorStop(stop,c);
+    }
+    g.fillStyle=film;
+    g.beginPath();
+    g.arc(0,0,64,0,Math.PI*2);
+    g.shadowColor='#170037';
+    g.shadowBlur=8;
+    g.shadowOffsetY=6;
+    g.fill();
+    g.shadowColor='transparent';
+    g.strokeStyle='white';
+    g.lineWidth=4;
+    g.stroke();
+    g.lineCap='round';
+    for (const [a,b,color] of [[3.54,4.35,'#fff'],[.48,1.67,'#ffb2f3'],[2.16,2.77,'#87ffff']]) {
+      g.beginPath();
+      g.arc(0,0,53,a,b);
+      g.strokeStyle=color;
+      g.lineWidth=8;
+      g.stroke();
+    }
+    g.beginPath();
+    g.moveTo(6,-44); g.lineTo(-33,6); g.lineTo(-7,6); g.lineTo(-16,44);
+    g.lineTo(35,-9); g.lineTo(9,-9); g.lineTo(26,-44); g.closePath();
+    g.strokeStyle='#311159';
+    g.lineWidth=12;
+    g.lineJoin='round';
+    g.stroke();
+    const gold=g.createLinearGradient(0,-40,0,40);
+    gold.addColorStop(0,'#fff792');
+    gold.addColorStop(.48,'#ffda21');
+    gold.addColorStop(1,'#ff7c00');
+    g.fillStyle=gold;
+    g.fill();
+    g.lineWidth=3;
+    g.strokeStyle='#fffdce';
+    g.stroke();
+    return art;
+  }
+
+  // Local origin is the impact point. The fan width follows the actual wash footprint.
+  function drawWaterFan(ctx,length,width,time) {
+    const TAU = 2*Math.PI;
+    const half = width*.5;
+    const sheet = ctx.createLinearGradient(0,0,0,length);
+    sheet.addColorStop(0,'#bcffff44');
+    sheet.addColorStop(.13,'#63f8ffbd');
+    sheet.addColorStop(.55,'#15c6ffdf');
+    sheet.addColorStop(.93,'#bffaff');
+    sheet.addColorStop(1,'white');
+    ctx.fillStyle=sheet;
+    ctx.beginPath();
+    ctx.moveTo(-half,0);
+    ctx.quadraticCurveTo(0,-width*.21,half,0);
+    ctx.lineTo(width*.067,length);
+    ctx.lineTo(-width*.067,length);
+    ctx.fill();
+    ctx.lineCap='round';
+    for (let i=0;i<27;i++) {
+      const side = (i/13-1);
+      const end = side*half;
+      const t = (time*5.9+i*.381)%1;
+      const head = i%6 === 0 ? 1 : Math.min(1,t+.2);
+      const tail = i%6 === 0 ? 0 : Math.max(0,t-.34);
+      ctx.beginPath();
+      ctx.moveTo(end*(.12+.88*tail),length*(1-tail));
+      ctx.lineTo(end*(.12+.88*head),length*(1-head));
+      ctx.strokeStyle=i%3 ? '#fcffffb3':'#eefeffef';
+      ctx.lineWidth=width*(i%3 ? .014 : .03);
+      ctx.stroke();
+    }
+    // Breaking wave at the point of contact and little arcs of thrown water.
+    const froth = bubbleSprite();
+    for (let i=0;i<26;i++) {
+      const u = i/25*2-1;
+      const y = (u*u-.69)*width*.17 + width*.036*Math.sin(i*13+time*17);
+      const size = width*(.15+.054*Math.sin(time*24+i*34));
+      ctx.drawImage(froth,u*half-size/2,y-size/2,size,size);
+    }
+    for (let i=0;i<24;i++) {
+      const a = Math.PI*(1.19*(i/23)-.095);
+      const t = (time*(1.7+i%4*.35)+i*.618)%1;
+      const d = width*(.44+t*(.11+.12*(i%3)));
+      const x = Math.cos(a)*d;
+      const y = -Math.sin(a)*d*.78 + t*t*width*.19;
+      ctx.fillStyle = i%3 ? '#f9ffff' : '#72f6ff';
+      const r = width*.025*(1-t);
+      ctx.beginPath();
+      ctx.ellipse(x,y,r,r*2.8,TAU*.25-a,0,TAU);
+      ctx.fill();
+    }
+  }
+
+  function drawRinse(ctx,layout,fw,time) {
+    const {cell,rugX,rugY,rugSize,h} = layout;
+    const x = fw.x, y = fw.y;
+    for (const b of fw.bubbles) {
+      const phase = time ? time*3.9+b.index : 0;
+      const r = cell*(.64+.037*Math.cos(phase));
+      const bx = rugX+b.u*rugSize, by = rugY+b.v*rugSize+cell*.075*Math.sin(phase);
+      ctx.drawImage(lightningBubble(),bx-r,by-r,2*r,2*r);
+    }
+    ctx.save();
+    ctx.translate(x,y);
+    // Aim inward near the edges and shorten the lance near the bottom of a short screen.
+    const angle = fw.holding ? Math.max(-.56, Math.min(.56,((x-rugX)/rugSize-.62)*1.55)) : -.32;
+    ctx.rotate(angle);
+    const length = Math.min(cell*2.32,Math.max(cell*.86,(h-y)*.62));
+    if (fw.holding) drawWaterFan(ctx,length,cell*fw.reach*1.95,time);
+
+    ctx.translate(0,length+(fw.holding ? 0 : Math.sin(time*3)*cell*.06));
+    const scale = cell/100;
+    ctx.scale(scale,scale);
+    // Flexible hose attached to the grip.
+    ctx.beginPath();
+    ctx.moveTo(0,236);
+    ctx.bezierCurveTo(0,400,92,365,80,554);
+    ctx.bezierCurveTo(68,743,-12,781,0,h/scale*2);
+    for (const [w,c] of [[40,'#1a1038'],[29,'#543489'],[10,'#8f69bc']]) {
+      ctx.lineWidth=w;
+      ctx.strokeStyle=c;
+      ctx.stroke();
+    }
+    ctx.drawImage(rinseNozzle(),-65,-6,130,274);
+    drawLostEye(ctx,0,112,76,angle,1,0,time);
+    ctx.restore();
+  }
+
   function drawLostEye(ctx,x,y,size,rot,alpha,lift,time) {
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -2498,7 +2785,7 @@ export default (function () {
     if (!img) return;
     const lift = liftZ || 0;
     const scale = 1 + lift * 0.36;
-    const aspect = img.naturalWidth / Math.max(1, img.naturalHeight);
+    const aspect = (img.naturalWidth || img.width) / Math.max(1, (img.naturalHeight || img.height));
     const drawW = (aspect >= 1 ? size : size * aspect) * scale;
     const drawH = (aspect >= 1 ? size / aspect : size) * scale;
 
@@ -2537,10 +2824,12 @@ export default (function () {
     drawWetPile: drawWetPile,
     drawRunoff: drawRunoff,
     drawFinaleRunoff: drawFinaleRunoff,
-    drawWorkingSqueegee: drawWorkingSqueegee,
+    warmSqueegee, prepareSqueegee, drawWorkingSqueegee,
     drawSqueegee: drawSqueegee,
     drawLongHandleScrubber: drawLongHandleScrubber,
     drawPowerWasherJet: drawPowerWasherJet,
+    drawRinse, bubbleSprite,
+    clearFoamCache() {foamSpriteCache.clear();foamPixels=0;},
     roundRect: roundRect
   };
 })();

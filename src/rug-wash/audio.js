@@ -1,9 +1,9 @@
-// One-shot effects only. All offsets are on the audio clock, in seconds.
+// All offsets are on the audio clock, in seconds.
 export function createSoundEffects(open = () => {
   const Context = window.AudioContext || window.webkitAudioContext;
   return Context && new Context({latencyHint:'interactive'});
 }) {
-  let ctx, noise, mix;
+  let ctx, noise, mix, splashes, spray;
   let muted = false, fadeEnd = 0;
   const voices = new Set();
   const last = new Map();
@@ -37,6 +37,7 @@ export function createSoundEffects(open = () => {
 
   function silence() {
     last.clear();
+    spray = null;
     if (!ctx || !mix || !voices.size) return;
     const now = ctx.currentTime;
     mix.gain.cancelScheduledValues(now);
@@ -51,7 +52,7 @@ export function createSoundEffects(open = () => {
     voices.clear();
     last.clear();
     ctx?.close?.().catch(()=>{});
-    ctx = mix = noise = null;
+    ctx = mix = noise = splashes = spray = null;
     fadeEnd = 0;
     muted = false;
   }
@@ -140,24 +141,24 @@ export function createSoundEffects(open = () => {
       bubble(t,530,.095);
       bubble(t+.065,340,.11);
     } else {
-      bubble(t,540*vary(),.095,.074);
+      bubble(t,540*vary(),.15,.074);
     }
   },.045);
 
   const playPickup = cue(t => {
     rush(t,.09,[550,1850],.15,1.5);
     tone(t,.075,[165,140,300],.115,'sine',.38);
-    bubble(t+.016,330*vary(),.16,.105);
+    bubble(t+.016,330*vary(),.126,.105);
   });
-  const playSnap = cue(t => bubble(t,820,.082,.058),.17);
+  const playSnap = cue(t => bubble(t,820,.14,.058),.17);
   const playReturn = cue(t => {
     squeak(t,.21,[480,210,165,302,236,246],.082);
     bubble(t+.2,210,.09);
   });
   const playPlace = cue((t,cells=3) => {
     const f = (275 - Math.min(cells,10)*10)*vary();
-    tone(t,.14,[f*1.4,f*.57,80],.22,'sine',.13);
-    rush(t,.155,[1850,620,400],.32,1.4,.21);
+    tone(t,.14,[f*1.4,f*.57,80],.156,'sine',.13);
+    rush(t,.155,[1850,620,400],.24,1.4,.21);
     bubble(t+.035,470*vary(),.102);
     bubble(t+.073,730*vary(),.064);
     if (cells >= 4) bubble(t+.112,960*vary(),.045);
@@ -168,8 +169,8 @@ export function createSoundEffects(open = () => {
   const playWarning = cue((t,left) => {
     t += .18;
     const n = left === 1 ? 620 : 470;
-    tone(t,.085,[n,n*.92],.075,'triangle',.36);
-    if (left === 1) tone(t+.12,.085,[n,n*.9],.08,'triangle',.36);
+    tone(t,.085,[n,n*.92],.116,'triangle',.36);
+    if (left === 1) tone(t+.12,.085,[n,n*.9],.12,'triangle',.36);
   });
   const playTool = cue((t,id) => {
     switch (id) {
@@ -194,15 +195,19 @@ export function createSoundEffects(open = () => {
         bubble(t+.3,250,.105);
         break;
       case 'boost':
-        tone(t,.26,[126,235,460,855],.083,'triangle',.7);
-        tone(t+.065,.21,[200,340,880],.053,'triangle',.64);
+        rush(t,.22,[550,2100,1450],.13);
+        bubble(t,340,.12);
+        bubble(t+.09,560,.11);
+        bubble(t+.16,810,.08);
         break;
     }
   });
-  const playZap = cue(t => {
-    rush(t,.17,[4400,800,2000],.35);
-    tone(t,.21,[1200,310,880,156,90],.14,'triangle',.35);
-    tone(t+.06,.18,[270,76,60],.18);
+  const playCrossJet = cue(t => {
+    bubble(t,285,.15);
+    tone(t+.075,.16,[170,85,56],.12);
+    rush(t+.065,.68,[520,2350,1720,760],.23,.72,.8);
+    rush(t+.11,.51,[3400,4600,1800],.11,.82,.7);
+    [420,640,360,850,520,310].forEach((hz,i)=>bubble(t+.18+.092*i,hz,.065));
   });
 
   const playClearChime = cue((t,combo,lines,cross) => {
@@ -214,15 +219,15 @@ export function createSoundEffects(open = () => {
   });
   const playDebrisPop = cue((t,kind) => {
     if (kind === 'debrisCan') {
-      rush(t,.075,[3000,1900],.14);
-      for (const hz of [835,1310,2215]) tone(t,.145,[hz,hz*.92],.049);
+      rush(t,.075,[3000,1900],.19);
+      for (const hz of [835,1310,2215]) tone(t,.145,[hz,hz*.92],.064);
     } else if (kind === 'lostEye') {
       const f = 460*vary();
       squeak(t,.135,[f,f*1.85,f*1.4,f*.9],.088);
       squeak(t+.145,.08,[f*1.32,f*1.67,f*1.28],.061);
     } else if (kind === 'debrisTwigs') {
-      rush(t,.055,[2300,610],.25,1.1);
-      tone(t,.06,[570,225],.099,'triangle');
+      rush(t,.055,[2300,610],.42,1.1);
+      tone(t,.06,[570,225],.17,'triangle');
     } else {
       rush(t,.14,[1150,2940,580],.12);
       bubble(t+.02,370*vary(),.09);
@@ -253,8 +258,8 @@ export function createSoundEffects(open = () => {
   },.09);
   const playScrubber = cue((t,ms,dual=false) => {
     const dur = ms/1000;
-    tone(t,dur,[110,178,171,160,103],.085,'triangle',.78);
-    if (dual) tone(t+.032,dur,[145,184,180,172,120],.062,'triangle',.75);
+    tone(t,dur,[110,178,171,160,103],dual ? .062 : .085,'triangle',.78);
+    if (dual) tone(t+.032,dur,[145,184,180,172,120],.045,'triangle',.75);
     const spins = dual ? 9 : 5;
     for (let i=0;i<spins;i++) {
       const at = t+i*dur/spins;
@@ -265,17 +270,100 @@ export function createSoundEffects(open = () => {
   const playPowerWasher = cue((t,ms) => {
     const dur = ms/1000;
     tone(t,.15,[88,340,170],.14,'triangle',.33);
-    rush(t,dur,[760,2030,1550,640],.27,.65,.8);
-    rush(t+dur*.08,dur*.9,[2450,4280,2100],.145,.72,.78);
+    rush(t,dur,[760,2030,1550,640],.218,.65,.8);
+    rush(t+dur*.08,dur*.9,[2450,4280,2100],.115,.72,.78);
   });
-  const playSprayTick = cue(t => {
-    rush(t,.168,[2050,3150*vary(),1620],.17,.8,.52);
-    rush(t,.164,[830,415],.19,.76,.48);
-  },.055);
+
+  // Build a seamless bed of overlapping, damped droplet impacts once per session.
+  // Keep the wet splatter independent of the steady nozzle hiss.
+  function makeSplashes() {
+    const rate = 24000;
+    const buffer = ctx.createBuffer(1,rate*3,rate);
+    const data = buffer.getChannelData(0);
+    for (let i=0;i<2600;i++) {
+      const start = Math.floor(Math.random()*data.length);
+      const hz = 380 * 2**(Math.random()*3.4);
+      const length = Math.round(rate*(.009 + Math.random()*.017));
+      const gain = .016 + Math.random()**4*.087;
+      const step = Math.PI*2*hz/rate;
+      for (let j=0;j<length;j++) {
+        const u = j/length;
+        const wave = Math.sin(step*j*(1+.19*u));
+        data[(start+j)%data.length] += gain*wave*(1-u)**4;
+      }
+    }
+    return buffer;
+  }
+
+  // Keep the continuous spray below the bubble hits, including on quick swipes.
+  const sprayLevel = .66;
+  function startSpray() {
+    if (spray || !unlock()) return;
+    if (!splashes) splashes = makeSplashes();
+    const t = Math.max(fadeEnd,ctx.currentTime);
+    const pressure = ctx.createGain();
+    pressure.gain.setValueAtTime(0,t);
+    pressure.gain.setTargetAtTime(sprayLevel,t,.018);
+    pressure.connect(mix);
+
+    function loop(buffer) {
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.loop = true;
+      source.onended = () => voices.delete(source);
+      voices.add(source);
+      source.start(t,Math.random()*buffer.duration);
+      return source;
+    }
+    const water = loop(noise);
+    const drops = loop(splashes);
+    drops.connect(pressure);
+    function jetBand(hz,level) {
+      const band = ctx.createBiquadFilter();
+      band.type = 'bandpass';
+      band.Q.value = 1.1;
+      band.frequency.setValueAtTime(hz*.55,t);
+      band.frequency.setTargetAtTime(hz,t,.028);
+      const gain = ctx.createGain();
+      gain.gain.value = level;
+      water.connect(band).connect(gain).connect(pressure);
+      return band;
+    }
+    const body = jetBand(860,.32);
+    jetBand(3650,.145);
+    rush(t,.12,[650,3400,1900],.225,.85,.35);
+    spray = {water,drops,pressure,body};
+  }
+
+  function moveSpray(speed) {
+    if (!spray) return;
+    const t = ctx.currentTime;
+    const sweep = Math.min(1,speed);
+    spray.body.frequency.setTargetAtTime(860+460*sweep,t,.065);
+    spray.drops.playbackRate.setTargetAtTime(1+.17*sweep,t,.055);
+    spray.pressure.gain.setTargetAtTime(sprayLevel*(1+.14*sweep),t,.052);
+  }
+
+  function stopSpray() {
+    if (!spray) return;
+    const t = Math.max(ctx.currentTime,fadeEnd);
+    spray.pressure.gain.setTargetAtTime(0,t,.018);
+    spray.body.frequency.setTargetAtTime(350,t,.025);
+    spray.water.stop(t+.10);
+    spray.drops.stop(t+.12);
+    spray = null;
+  }
+
+  const playBubbleBlast = cue(t => {
+    tone(t,.21,[330,92,65],.13,'triangle',.15);
+    rush(t,.36,[2550,1650,420],.21,.8,.22);
+    [435,650,870,1300].forEach((hz,i)=>bubble(t+.035+i*.044,hz,.087,.115));
+  },.12);
+
   const playRugFlip = cue(t => {
-    rush(t,.61,[340,1430,270],.35,1.25,.52);
-    tone(t+.54,.22,[190,83,60],.21,'triangle',.13);
-    rush(t+.55,.17,[800,360],.26);
+    rush(t,.61,[340,1430,270],.275,1.25,.52);
+    tone(t+.54,.22,[190,83,60],.164,'triangle',.13);
+    rush(t+.55,.17,[800,360],.2);
   });
   const playFinalRinse = cue(t => {
     rush(t,1.16,[520,1870,2550,820],.24,.9,.81);
@@ -287,12 +375,17 @@ export function createSoundEffects(open = () => {
     ping(t+.16,1480,.087);
   });
 
-  const playRankTick = cue((t,n) => bubble(t,360 * 2**(n/6),.096,.086),.04);
+  const playRankLaunch = cue(t => {
+    tone(t,.135,[205,105,80],.14,'triangle',.1);
+    rush(t,.39,[290,780,2600,4100],.19,1.1,.5);
+    tone(t+.025,.24,[145,210,560,860],.062,'sine',.35);
+  });
+  const playRankTick = cue((t,n) => bubble(t,360 * 2**(n/6),.125,.086),.04);
   const playRankLanding = cue(t => {
     // Confetti cannon, then the creature's little whoop.
-    tone(t,.19,[310,90,65],.21,'triangle',.12);
-    rush(t,.32,[3750,1550,640],.29,.8,.16);
-    squeak(t+.07,.3,[310,435,810,870,700],.1);
+    tone(t,.19,[310,90,65],.15,'triangle',.12);
+    rush(t,.32,[3750,1550,640],.185,.8,.16);
+    squeak(t+.07,.3,[310,435,810,870,700],.078);
     for (let i=0;i<6;i++) bubble(t+.115+i*.047,630+Math.random()*630,.059);
   });
   const playStar = cue((t,i) => {
@@ -301,7 +394,7 @@ export function createSoundEffects(open = () => {
     bubble(t,hz*.46,.085);
   });
   const playReveal = cue(t => {
-    rush(t,1.49,[500,1230,1620,450],.145,1.05,.72);
+    rush(t,1.49,[500,1230,1620,450],.19,1.05,.72);
     for (let i=0;i<5;i++) bubble(t+.31+i*.185,390+i*119,.052);
   });
   const playFailure = cue((t,noSpace) => {
@@ -323,9 +416,9 @@ export function createSoundEffects(open = () => {
   });
 
   return {unlock,dispose,silence,setMuted,isMuted:()=>muted,playUI,playPickup,playSnap,
-    playReturn,playPlace,playRefill,playWarning,playTool,playZap,playClearChime,playDebrisPop,
-    playRubberStroke,playSqueegee,playRunoff,playScrubber,playPowerWasher,playSprayTick,
-    playRugFlip,playFinalRinse,playClean,playRankTick,playRankLanding,playStar,playReveal,
+    playReturn,playPlace,playRefill,playWarning,playTool,playCrossJet,playClearChime,playDebrisPop,
+    playRubberStroke,playSqueegee,playRunoff,playScrubber,playPowerWasher,startSpray,moveSpray,stopSpray,playBubbleBlast,
+    playRugFlip,playFinalRinse,playClean,playRankLaunch,playRankTick,playRankLanding,playStar,playReveal,
     playFailure,playRevive};
 }
 

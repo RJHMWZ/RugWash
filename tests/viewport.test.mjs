@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { boardLayout, hostInsets } from '../src/rug-wash/viewport.js';
+import { boardLayout, hostInsets, portraitFrame } from '../src/rug-wash/viewport.js';
 
 test('TT safe edges are scaled to CSS pixels and the lowest top obstruction wins', () => {
   const windowApi = {
@@ -33,6 +33,19 @@ test('landscape cutouts, home indicator, and an unavailable bridge', () => {
   assert.deepEqual(hostInsets(390, 844, []), { top: 0, bottom: 0, left: 0, right: 0 });
 });
 
+test('wide windows centre a portrait game and absorb side cutouts in the bars', () => {
+  const safe = {left: 59, right: 59, top: 12, bottom: 21};
+  for (const [width,height] of [[852,393],[320,320],[1920,1080],[1280,720]]) {
+    const frame = portraitFrame(width,height,safe);
+    assert.equal(frame.width / frame.height, 9 / 16);
+    assert.ok(Math.abs(frame.height * frame.scale - height) < .001);
+    assert.ok(Math.abs(frame.width * frame.scale + 2 * frame.x - width) < .001);
+    assert.equal(frame.insets.left + frame.insets.right, 0);
+    assert.ok(Math.abs(frame.insets.bottom * frame.scale - 21) < .001);
+  }
+  assert.deepEqual(portraitFrame(390,844,safe), {width:390,height:844,x:0,scale:1,insets:safe});
+});
+
 test('rug and tray fit the playable surface at different aspect ratios and pixel densities', () => {
   for (const [w, h] of [[280,280], [320,366], [393,580], [428,760], [330,299],
     [556,372], [768,741], [1044,768], [1600,1200], [3440,1440]]) {
@@ -40,7 +53,8 @@ test('rug and tray fit the playable surface at different aspect ratios and pixel
     assert.equal(b.cell * 8, b.rugSize);
     assert.ok(b.rugX >= 0 && b.rugY >= 36 && b.rugX + b.rugSize <= w && b.rugY + b.rugSize <= h);
     assert.ok(b.dockX >= 0 && b.dockY >= 0 && b.dockX + b.dockW <= w && b.dockY + b.dockH <= h);
-    assert.ok(b.rugX + b.rugSize < b.dockX || b.rugY + b.rugSize < b.dockY);
+    assert.ok(b.rugY + b.rugSize < b.dockY);
+    assert.ok(b.slots.every(slot => slot.cy === b.slots[0].cy));
     assert.equal(b.slots.length, 3);
     assert.deepEqual(b.slots, boardLayout(w, h, 1).slots);
     assert.ok(b.dpr * w * b.dpr * h <= 2500001);

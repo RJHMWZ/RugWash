@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { reviveUnit, showToolAd } from '../src/rug-wash/rewarded.js';
-import { PLAYER_COUNT, rankFor, rivalScore } from '../src/rug-wash/leaderboard.js';
+import { PLAYER_COUNT, createClimb, rankFor, rivalScore, rivalSlot } from '../src/rug-wash/leaderboard.js';
 import Engine from '../src/rug-wash/engine.js';
 import { RUN_VERSION, WASH_GRID, GIFTS, dayNumber, claimGift, readProfile, resetProfile, saveProfile, nextOrder, unlocked, finishOrder, jumpToOrder } from '../src/rug-wash/profile.js';
 
@@ -39,6 +39,64 @@ test('local ladder has 999 stable rivals, ranks ties consistently and caps at fi
   for (let rank=1;rank<PLAYER_COUNT;rank++) {
     assert.equal(rankFor(rivalScore(rank)),rank);
     assert.equal(rankFor(rivalScore(rank)-1),rank+1);
+  }
+});
+
+test('rank flight accelerates, lands once and opens the correct slot on both layouts', () => {
+  for (const count of [3,5]) {
+    const cues = [];
+    const climb = createClimb(0,270,false,(event,tick)=>cues.push(event==='pass'?tick:event));
+    const frames = Array.from({length:91},(_,i)=>climb.frame(i*33,count));
+    assert.equal(frames[0].y,count-1);
+    assert.ok(frames.some(f=>f.scaleY<1));
+    assert.ok(frames.some(f=>f.lift===1 && f.scaleY>1));
+    assert.ok(frames.some(f=>f.y<Math.floor(count/2)*.6 && f.boost>0));
+    assert.ok(frames.some(f=>f.impact>0 && f.scaleY<.9));
+    assert.ok(frames.some(f=>f.impact>0 && f.dy<0 && f.scaleY>1));
+    assert.ok(frames[54].up-frames[42].up > frames[30].up-frames[18].up);
+    for (let i=1;i<frames.length;i++) {
+      assert.ok(frames[i].pos<=frames[i-1].pos);
+      assert.equal(frames[i].rank,rankFor(frames[i].score));
+    }
+    const final = frames.at(-1);
+    assert.equal(final.rank,950);
+    assert.equal(final.y,Math.floor(count/2));
+    assert.equal(final.scaleY,1);
+    assert.equal(rivalSlot(949,final.pos,final.offset),final.y-1);
+    assert.equal(rivalSlot(950,final.pos,final.offset),final.y+1);
+    assert.equal(cues.shift(),'launch');
+    assert.equal(cues.pop(),'land');
+    assert.ok(cues.length>1 && cues.every(n=>n>=0 && n<=7));
+  }
+});
+
+test('the promotion flight connects the last scrolling row to the podium before impact', () => {
+  const cues = [];
+  const climb = createClimb(10716,10966,false,event=>cues.push(event));
+  const flight = climb.frame(1780,5);
+  assert.equal(flight.rank,4);
+  assert.equal(flight.y,0);
+  assert.ok(flight.jump>0 && flight.jump<1);
+  assert.ok(!cues.includes('land'));
+  assert.equal(climb.frame(2000,5).rank,2);
+  assert.equal(climb.frame(3000,5).impact,1);
+  assert.deepEqual(cues.filter(e=>e==='land'),['land']);
+  assert.equal(createClimb(10716,10966,true,()=>{}).frame(0,5).jump,0);
+});
+
+test('rank flight handles instant results, single places and promotion to the podium', () => {
+  const skip = createClimb(0,270,true,()=>assert.fail('reduced motion should be silent'));
+  assert.equal(skip.frame(0,5).up,50);
+  assert.equal(createClimb(0,4,false,()=>{}).frame(0,5).impact,1);
+  for (const [before,after] of [[4,5],[10716,10966],[10966,11000]]) {
+    let hits = 0;
+    const climb = createClimb(before,after,false,event=>{if (event==='land') hits++});
+    assert.equal(climb.frame(0,5).rank,rankFor(before));
+    const end = climb.frame(3000,5);
+    assert.equal(end.rank,rankFor(after));
+    assert.equal(end.points,after-before);
+    assert.equal(end.up,rankFor(before)-rankFor(after));
+    assert.equal(hits,1);
   }
 });
 

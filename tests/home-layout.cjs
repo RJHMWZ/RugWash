@@ -1,9 +1,26 @@
 // Run with Chrome and playwright-core: node tests/home-layout.cjs [web build folder]
 const { chromium } = require('playwright-core');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 const { PRESET_ORDER } = require('../src/rug-wash/engine.js');
-const root = path.resolve(process.argv[2] || 'release/rug-wash-preview');
+const root = path.resolve(process.argv[2] || 'release/web');
+
+// A standalone Web export can be current while the IDE still serves older JS.
+// A clean checkout without editor build output can still run the Web tests.
+for (const bundle of ['bundle.js', 'bundle.scene.js']) {
+  const mapPath = path.resolve(__dirname, '../bin/js/bundles', bundle + '.map');
+  if (!fs.existsSync(mapPath)) continue;
+  const {sources, sourcesContent} = JSON.parse(fs.readFileSync(mapPath, 'utf8'));
+  const normalize = text => text.replace(/\r\n/g, '\n');
+  for (const name of fs.readdirSync(path.resolve(__dirname, '../src/rug-wash'))) {
+    if (!/\.(js|ts)$/.test(name)) continue;
+    const index = sources.findIndex(file => file.endsWith('/src/rug-wash/' + name));
+    const source = fs.readFileSync(path.resolve(__dirname, '../src/rug-wash', name), 'utf8');
+    assert.ok(sourcesContent?.[index] && normalize(sourcesContent[index]) === normalize(source),
+      'Recompile the LayaAir preview before testing. ' + bundle + ' is out of date for ' + name);
+  }
+}
 
 async function checkHome(page, width, height, top = 0, bottom = 0, left = 0, right = 0) {
   await page.setViewportSize({ width, height });
@@ -13,10 +30,15 @@ async function checkHome(page, width, height, top = 0, bottom = 0, left = 0, rig
     return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
   }, { top, bottom: height - bottom, left, right: width - right });
 
-  await page.waitForFunction(([w,h]) => {
-    const host = document.querySelector('#rug-wash');
-    return host.style.width === w + 'px' && host.style.height === h + 'px';
-  }, [width,height], {timeout:3500});
+  const scale = width >= height ? height/720 : 1;
+  const gameWidth = width >= height ? height*9/16 : width;
+  const side = (width-gameWidth)/2;
+  left = Math.max(left,side);
+  right = Math.max(right,side);
+  await page.waitForFunction(([w,h,x]) => {
+    const host = document.querySelector('#rug-wash').getBoundingClientRect();
+    return Math.abs(host.width-w)<.1 && Math.abs(host.height-h)<.1 && Math.abs(host.x-x)<.1;
+  }, [gameWidth,height,side], {timeout:3500});
   await page.waitForTimeout(200);
   const data = await page.evaluate(() => {
     const box = selector => document.querySelector(selector).getBoundingClientRect().toJSON();
@@ -33,7 +55,7 @@ async function checkHome(page, width, height, top = 0, bottom = 0, left = 0, rig
   assert.deepEqual(data.wrapped, [], label);
   for (const b of data.buttons) {
     assert.ok(b.left >= left && b.right <= width - right, label + JSON.stringify(data.buttons));
-    assert.ok(b.top >= top && b.bottom <= height - bottom && b.height >= 44, label + JSON.stringify(b));
+    assert.ok(b.top >= top && b.bottom <= height - bottom && b.height >= 44*scale-.1, label + JSON.stringify(b));
   }
   assert.ok(Math.abs(data.score.left + data.score.width/2 - (left+width-right)/2)<1,label);
   assert.ok(data.score.top >= top && data.score.left > settings.right,label);
@@ -41,21 +63,18 @@ async function checkHome(page, width, height, top = 0, bottom = 0, left = 0, rig
   assert.equal(data.icons.trim(), '');
   assert.match(await page.textContent('#play-label'), /^Level \d+$/);
   assert.ok(data.logo.bottom < data.rug.top, label);
-  assert.ok(settings.left >= left + 12, label);
+  assert.ok(settings.left >= left + 12*scale, label);
   assert.ok(Math.abs(settings.top + settings.height/2 - data.score.top - data.score.height/2) < 1, label);
   assert.ok(settings.width >= Math.min((width-left-right)*.135,(height-top-bottom)*.075), label);
   assert.ok(settings.right <= data.logo.left + data.logo.width * .16, label);
-  if (height > width) {
-    assert.ok(data.rug.bottom < play.top && play.width <= width * .55, label);
-    assert.ok(data.logo.top >= top, label);
-  } else {
-    assert.ok(data.rug.right < play.left, label);
-  }
+  assert.ok(data.rug.bottom < play.top && play.width <= gameWidth * .55, label);
+  assert.ok(data.logo.top >= top, label);
   console.log(label, 'OK');
+  return {gameWidth, side, scale};
 }
 
 async function checkDialogs(page, [width,height,top=0,bottom=0,left=0,right=0]) {
-  await checkHome(page, width,height,top,bottom,left,right);
+  const {gameWidth,side,scale} = await checkHome(page, width,height,top,bottom,left,right);
   const homeScore = await page.textContent('#home-score span');
   let reference;
   async function check(id) {
@@ -75,14 +94,15 @@ async function checkDialogs(page, [width,height,top=0,bottom=0,left=0,right=0]) 
     });
     const {box,mask,color,blur} = data;
     const label = id + ' ' + width + 'x' + height;
-    assert.deepEqual([mask.x,mask.y,mask.width,mask.height], [0,0,width,height],label);
+    assert.ok(Math.abs(mask.x-side)<.1 && mask.y===0 && Math.abs(mask.width-gameWidth)<.1 &&
+      Math.abs(mask.height-height)<.1,label);
     assert.ok(Math.abs(data.title.x + data.title.width/2 - box.x - box.width/2) < 2, label);
     assert.ok(data.title.y > box.y && data.title.y < box.y + 36 * box.width/390 + 4, label);
     assert.equal(blur,'blur(3px)',label);
     assert.equal(color,'rgba(0, 0, 0, 0.52)', label);
     reference ??= [box.width,blur];
     assert.deepEqual([box.width,blur],reference,label);
-    assert.ok(box.width >= Math.min(width * .68, height * .47),label);
+    assert.ok(box.width >= Math.min(gameWidth * .68, height * .47),label);
     assert.ok(box.left >= left && box.right <= width-right && box.top >= top && box.bottom <= height-bottom,label);
     assert.equal(data.horizontal,0,label);
     assert.equal(data.overflow,0,label);
@@ -103,11 +123,10 @@ async function checkDialogs(page, [width,height,top=0,bottom=0,left=0,right=0]) 
   assert.ok(hud.moves.left >= left && hud.moves.top >= top);
   assert.ok(hud.goal.bottom <= hud.tools.top && hud.goal.right <= width - right);
   assert.equal(await page.textContent('#level-label'), 'Level 40');
-  assert.equal(hud.debug.right, width - right);
-  assert.equal(hud.debug.top + hud.debug.height / 2, height / 2);
-  if (width > height) assert.ok(hud.pause.bottom <= hud.level.top);
-  else assert.ok(hud.pause.right <= hud.level.left);
-  if (width < height) {
+  assert.ok(Math.abs(hud.debug.right - (width - Math.max(side,right))) < .1);
+  assert.ok(Math.abs(hud.debug.top + hud.debug.height / 2 - height / 2) < .1);
+  assert.ok(hud.pause.right <= hud.level.left);
+  {
     const center = rect => rect.left + rect.width / 2;
     for (const label of [hud.level, hud.moves]) {
       assert.ok(Math.abs(center(label) - center(hud.status)) < 1);
@@ -117,8 +136,8 @@ async function checkDialogs(page, [width,height,top=0,bottom=0,left=0,right=0]) 
     assert.ok(await page.isHidden('#moves'));
     assert.ok(await page.isVisible('#level-label'));
     assert.ok(hud.moves.bottom <= hud.progress.top);
-    assert.ok(hud.score.right <= width - right - 90);
-    assert.ok(Math.max(hud.progress.right,hud.moves.right) <= width - right - 90);
+    assert.ok(hud.score.right <= width - Math.max(side,right) - 90*scale);
+    assert.ok(Math.max(hud.progress.right,hud.moves.right) <= width - Math.max(side,right) - 90*scale);
   }
   assert.equal(await page.locator('#pause-modal').innerText().then(t => t.replace(/\s+/g,' ').trim()), 'Pause Resume Restart Home');
   await page.click('#resume');
@@ -192,7 +211,7 @@ async function checkDialogs(page, [width,height,top=0,bottom=0,left=0,right=0]) 
     });
     return {frames, size:box.width, distinct:clean.toDataURL() !== dirty.toDataURL()};
   });
-  assert.ok(reveal.size >= 100 && reveal.distinct);
+  assert.ok(reveal.size >= 100*scale && reveal.distinct);
   const [start,mid,end] = reveal.frames;
   assert.ok(start.x > .95 && start.inset === 0);
   assert.ok(mid.x > .2 && mid.x < .8 && Math.abs(mid.x + mid.inset/100 - 1) < .04);
@@ -248,26 +267,49 @@ async function checkDialogs(page, [width,height,top=0,bottom=0,left=0,right=0]) 
     assert.equal(await rug.getAttribute('aria-valuenow'),null);
     const sweep = await rug.evaluate(el => {
       const brush = el.querySelector('.scrubber');
-      const foam = el.querySelector('.suds');
+      const foam = el.querySelector('#suds');
       const dirty = el.querySelector('#hero-dirty');
-      const animations = [brush,foam,dirty].map(node => node.getAnimations()[0]);
-      const duration = animations[0].effect.getTiming().duration;
-      const frames = [0,1,2].map(step => {
-        animations.forEach(a => { a.pause(); a.currentTime = step * duration; });
-        return [brush.getBoundingClientRect().x, getComputedStyle(brush).translate,
-          getComputedStyle(foam).translate, getComputedStyle(dirty).clipPath,
-          getComputedStyle(brush).opacity, getComputedStyle(dirty).opacity];
-      });
-      animations.forEach(a => a.play());
-      return frames;
+      const motion = el.getAnimations().find(a => a.animationName === 'sweep-home');
+      const duration = motion.effect.getTiming().duration;
+      // Measure in the rug's own coordinates, before its perspective transform.
+      const transform = el.style.transform;
+      el.style.transform = 'translateY(-50%)';
+      motion.pause();
+      try {
+        const rug = dirty.getBoundingClientRect();
+        const center = node => {
+          const box = node.getBoundingClientRect();
+          return (box.x + box.width/2 - rug.x) / rug.width;
+        };
+        const frames = Array.from({length:33}, (_,i) => {
+          motion.currentTime = i * duration / 16;
+          const polygon = getComputedStyle(dirty).clipPath;
+          const [top,,,bottom] = polygon.slice(8,-1).split(',').map(s => parseFloat(s)/100);
+          return {brush:center(brush), foam:center(foam), top, bottom};
+        });
+        const {width,height} = foam;
+        const pixels = foam.getContext('2d').getImageData(0,0,width,height).data;
+        const {top,bottom} = frames[0];
+        let minAlpha = 255;
+        for (let y=0; y<height; y++) {
+          const x = Math.floor(width/2 + (top-bottom)*(height/2-y-.5));
+          minAlpha = Math.min(minAlpha,pixels[(y*width+x)*4+3]);
+        }
+        return {frames, minAlpha, visible:[brush,dirty].map(node => getComputedStyle(node).opacity)};
+      } finally {
+        el.style.transform = transform;
+        motion.play();
+      }
     });
-    assert.ok(sweep[1][0] - sweep[0][0] > sampleBox.width * .45);
-    assert.deepEqual(sweep[2],sweep[0]);
-    assert.notEqual(sweep[1][3],sweep[0][3]);
-    for (const [,brush,foam,,visible,spill] of sweep) {
-      assert.equal(brush,foam);
-      assert.equal(visible,'1');
-      assert.equal(spill,'1');
+    assert.deepEqual(sweep.visible,['1','1']);
+    assert.ok(sweep.minAlpha >= 220, 'Foam must cover the entire dirty edge');
+    assert.ok(sweep.frames[16].brush - sweep.frames[0].brush > .6);
+    assert.deepEqual(sweep.frames[32],sweep.frames[0]);
+    for (const {brush,foam,top,bottom} of sweep.frames) {
+      assert.ok(Math.abs(brush - foam) < .001);
+      assert.ok(Math.abs(brush - (top+bottom)/2) < .001);
+      assert.ok(Math.abs(top-bottom-.22) < .001);
+      assert.ok(bottom > 0 && top < 1);
     }
     const screens = [[1080,1920], [393,852,95,34], [320,568,40,20], [768,1024,24,20],
       [852,393,0,21,59,59], [568,320,0,21,30,30]];
@@ -482,6 +524,24 @@ async function checkDialogs(page, [width,height,top=0,bottom=0,left=0,right=0]) 
     await page.waitForTimeout(1800);
     await drop(194,195,473,100,2); // Lifted piece over the target
 
+    // Touch the first charge. Its splash reaches beyond the normal spray radius
+    // and its center stays clean after losing the runtime.
+    await page.waitForSelector('#spray:not([hidden])');
+    const stage = await page.locator('#stage').boundingBox();
+    const size = Math.floor((stage.width-32)/8)*8;
+    const charge = {x:stage.x+stage.width/2-size*.275,
+      y:stage.y+(stage.height-size)*.4+size*.275};
+    await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[charge]});
+    await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    const sprayed = JSON.parse(await saved()).run.wash.mask;
+    assert.equal(sprayed[5*20+4],'1');
+    assert.equal(sprayed[5*20+8],'1');
+    assert.equal(sprayed[5*20+15],'0');
+    await page.reload();
+    await page.click('#play');
+    await page.waitForSelector('#spray:not([hidden])');
+    assert.equal(JSON.parse(await saved()).run.wash.mask,sprayed);
+
     // Restore a blocked tray with moves and refresh charges still available.
     await page.evaluate(profile => {
       const s = profile.run.state;
@@ -508,6 +568,8 @@ async function checkDialogs(page, [width,height,top=0,bottom=0,left=0,right=0]) 
     assert.ok(await page.isDisabled('#btn-rescue'));
     assert.deepEqual(JSON.parse(await saved()).run.state.tray, checkpoint.run.state.tray);
     assert.ok(await page.isVisible('#revive-ad'));
+    // Playwright waits for stable bounds. Pause the looping pulse during ad retries.
+    await page.addStyleTag({ content: '#revive { animation-play-state: paused !important; }' });
     const failedSave = await saved();
     await page.click('#revive');
     assert.ok(await page.isDisabled('#retry'));

@@ -1,0 +1,6 @@
+{
+  "defines": [
+    { "name": "IVY_SDK_PLATFORM", "debugValue": "\"tt\"", "releaseValue": "\"tt\"" }
+  ],
+  "charset": "utf8"
+}

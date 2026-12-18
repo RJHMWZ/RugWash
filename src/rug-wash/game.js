@@ -15,7 +15,7 @@ import { createDialogs } from './dialogs';
 import { finishOrder, nextOrder, jumpToOrder, RUN_VERSION, WASH_GRID } from './profile';
 
 export function startRugWash(hud, surface, publish, signal) {
-  const TEX_SIZE = 1024;
+  const TEX_SIZE = hud.textureSize || 1024;
   const GRID = Engine.GRID;
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
@@ -43,9 +43,7 @@ export function startRugWash(hud, surface, publish, signal) {
   let foamClock = 0;
   let guideTime = 0;
   let trayEffect = null;
-  let jetFlash = null;
   const trayDuration = .82;
-  const jetDuration = .78;
   const rewindDuration = .76;
   let rinseTransition = null;
   const playStatus = find('play-status');
@@ -58,9 +56,10 @@ export function startRugWash(hud, surface, publish, signal) {
 
   const modalEl = find('complete-modal');
   const ranks = find('rank-modal');
-  const board = createLeaderboard(find,listen,signal,(landed,tick) => {
+  const board = (hud.createLeaderboard || createLeaderboard)(find,listen,signal,(event,tick) => {
     if (previewMode) return;
-    if (landed) {
+    if (event === 'launch') Audio.playRankLaunch();
+    else if (event === 'land') {
       lobby.vibrate('heavy');
       Audio.playRankLanding();
     } else Audio.playRankTick(tick);
@@ -76,12 +75,11 @@ export function startRugWash(hud, surface, publish, signal) {
   let rugBackCanvas = null;
   let rugCanvas = null;
   let workingSoakFilm = null;  // Wet murky soap-water film remaining until final Power-Wash rinse!
-  let frontSoakFilm = null;    // Preserved front soak film while washing the back side
   let workingLightMud = null;
   let workingThickMud = null;
   let deckCanvas = null;
 
-  const previewParam = new URLSearchParams(window.location.search).get('preview');
+  const previewParam = window.location?.search ? new URLSearchParams(window.location.search).get('preview') : null;
   const previewMode = ['sweep', 'moss-sweep', 'wine-sweep', 'runoff', 'rotary', 'flip', 'flip2', 'rinse',
     'washer', 'gallery', 'swap', 'finale', 'complete', 'rank', 'fail', 'moss', 'wine'].includes(previewParam) ? previewParam : null;
 
@@ -104,7 +102,7 @@ export function startRugWash(hud, surface, publish, signal) {
   let activeShineSweep = null; // Silky diagonal sunlight sheen when a side hits 100% spotless!
   let activeFlip = null;       // 3D horizontal rug flip
   let activeRugSwap = null;    // Carpet roll-up exit -> new dirty carpet unroll entrance!
-  const dialogs = createDialogs(signal);
+  const dialogs = hud.dialogs || createDialogs(signal);
   const lobby = createLobby(find, listen, previewMode, dialogs, (id, resume) => {
     if (!resume) startNewGame(id, profile.run?.state.presetId === id ? profile.run : null);
     else updateHud();
@@ -124,6 +122,12 @@ export function startRugWash(hud, surface, publish, signal) {
   let pilot = null;
   let adPending = false;
   let reviveAd = '';
+  // Only the native TT build supplies Ivy. Leave preview, standalone and simulated games local.
+  const ivy = previewMode ? null : hud.ivy;
+  let trackingRound = false;
+  function roundEvent(name) {
+    if (ivy && trackingRound && !simulating() && !pilot) ivy.track(name,state.levelNum);
+  }
   let lesson = null;
   // Called after finishOrder advances the saved cursor, including replays of 39 → 40.
   const nextLevel = () => profile.currentOrder
@@ -323,7 +327,7 @@ export function startRugWash(hud, surface, publish, signal) {
       fw.targetX = layout.rugX + x * layout.rugSize;
       fw.targetY = layout.rugY + Math.min(.96,y) * layout.rugSize;
       if (!fw.holding) {
-        fw.started = fw.holding = true;
+        beginSpray(fw);
         fw.pointerId = -1;
         fw.x = fw.targetX;
         fw.y = fw.targetY;
@@ -450,9 +454,9 @@ export function startRugWash(hud, surface, publish, signal) {
   }
 
   function buildMudForCurrentSide() {
+    Tex.prepareSqueegee(currentFluidTheme());
     const mud = Tex.createMudLayers(state.dirt, TEX_SIZE, state.rngSeed, state.dirtTheme, state.side, state.levelNum);
     workingSoakFilm = Tex.createSoakFilmCanvas(TEX_SIZE, boardFoamSeed + (state.side === 'back' ? 77 : 0), state.side === 'back' ? 'back' : state.dirtTheme);
-    if (state.side === 'front') frontSoakFilm = workingSoakFilm;
     workingLightMud = mud.lightMudCanvas;
     workingThickMud = mud.thickMudCanvas;
 
@@ -544,13 +548,13 @@ export function startRugWash(hud, surface, publish, signal) {
   }
 
   function resetMoveEffects() {
-    jetFlash = null;
     activeWipes = [];
     queuedWipes = [];
     activeRotaryRelays = [];
     activeWashers = [];
     pendingRinseDelay = null;
     activeFinalRinse = null;
+    Audio.stopSpray();
     activeFinaleWash = null;
     activeShineSweep = null;
     activeFlip = null;
@@ -609,7 +613,7 @@ export function startRugWash(hud, surface, publish, signal) {
     levelLabel.textContent = 'Level ' + state.levelNum;
     boardFoamSeed = saved?.seed ?? state.rngSeed;
     rugFrontCanvas = Tex.createRugCanvas(preset().rug, TEX_SIZE, state.levelNum, true);
-    rugBackCanvas = Tex.createRugBackCanvas(preset().rug, TEX_SIZE);
+    rugBackCanvas = preset().double || previewMode ? Tex.createRugBackCanvas(preset().rug, TEX_SIZE) : null;
     state.rngSeed = boardFoamSeed;
     buildMudForCurrentSide();
     captureResultRug();
@@ -643,6 +647,8 @@ export function startRugWash(hud, surface, publish, signal) {
       }
     }
     computeLayout();
+    trackingRound = !!ivy && !simulating() && !pilot;
+    roundEvent('round_start');
     if (saved?.wash) startFinalePowerWash(saved.wash.stage, saved.wash.mask);
     else {
       updateHud();
@@ -652,8 +658,9 @@ export function startRugWash(hud, surface, publish, signal) {
 
   function computeLayout() {
     const rect = surface.getBoundingClientRect();
-    const w = Math.round(rect.width);
-    const h = Math.round(rect.height);
+    // DOM transforms resize the display and touch bounds, not the logical board.
+    const w = surface.clientWidth || Math.round(rect.width);
+    const h = surface.clientHeight || Math.round(rect.height);
     if (w < 2 || h < 2) return;
     const next = boardLayout(w, h, window.devicePixelRatio, tools.hidden);
     if (layout.w === w && layout.h === h && layout.dpr === next.dpr &&
@@ -667,8 +674,7 @@ export function startRugWash(hud, surface, publish, signal) {
       const fw = activeFinaleWash;
       fw.x = fw.targetX = next.rugX + (fw.x - layout.rugX) / layout.rugSize * next.rugSize;
       fw.y = fw.targetY = next.rugY + (fw.y - layout.rugY) / layout.rugSize * next.rugSize;
-      fw.holding = false;
-      fw.lastSprayX = fw.lastSprayY = fw.pointerId = null;
+      endSpray(fw);
     }
     returning = drag = null;
     layout = { ...next };
@@ -908,6 +914,7 @@ export function startRugWash(hud, surface, publish, signal) {
     // The tool animation is independent of the engine's dirt damage rules.
     const dual = res.clearEffect === 'dual';
     const usesWasher = res.clearEffect === 'washer';
+    const crossJet = pieceUid === 'jet';
     const speed = comboSpeed(res.combo);
     if (res.finalRinseReady) pendingRinseDelay = usesWasher ? 360 : 220;
     if (!res.finalRinseReady && Engine.canPlay(state)) {
@@ -918,7 +925,7 @@ export function startRugWash(hud, surface, publish, signal) {
     if (res.clearCount === 0) return;
 
     if (!reduceMotion.matches) {
-      if (res.isCross || res.clearCount >= 3 || res.dirtChanges.length >= 20) {
+      if (!crossJet && (res.isCross || res.clearCount >= 3 || res.dirtChanges.length >= 20)) {
         const centers = res.specialCenters;
         const mid = key => centers.reduce((sum,p) => sum + p[key] + .5, 0) / centers.length;
         impact = { x:mid('c'), y:mid('r'), age:0, cross:res.isCross, lines:res.clearCount,
@@ -953,6 +960,17 @@ export function startRugWash(hud, surface, publish, signal) {
         meterFillEl.classList.remove('is-surge');
       }, 340);
 
+    }
+
+    if (crossJet) {
+      const {r,c} = res.specialCenters[0];
+      const lengths = [GRID-c-.5, GRID-r-.5, c+.5, r+.5];
+      activeWashers.push({
+        jet: {r,c,lengths,reach:Math.max(...lengths),front:0},
+        rawProgress:0, duration:1080/speed, foam:originalFoam,
+        debris:res.dirtChanges.filter(p=>p.before===2)
+      });
+      return;
     }
 
     // Collect foam snapshot on cleared lines so squeegee physically shovels it off
@@ -1158,8 +1176,8 @@ export function startRugWash(hud, surface, publish, signal) {
       );
       workingSoakFilm._isFinale = true;
     }
-    const cx = layout.rugX + layout.rugSize * 0.5;
-    const cy = layout.rugY + layout.rugSize * 0.62;
+    const cx = layout.rugX + layout.rugSize * .68;
+    const cy = layout.rugY + layout.rugSize * .63;
     guideTime = 0;
     activeFinaleWash = {
       stage: rinseStage,
@@ -1175,7 +1193,8 @@ export function startRugWash(hud, surface, publish, signal) {
       cleaned: 0,
       ratio: 0,
       finishing: false,
-      lastAudioTime: 0,
+      lastSprayTime: 0,
+      sprayDistance: 0,
       lastSprayX: null,
       lastSprayY: null
     };
@@ -1193,9 +1212,12 @@ export function startRugWash(hud, surface, publish, signal) {
       }
       fw.ratio = fw.cleaned / fw.mask.length;
     }
+    const fw = activeFinaleWash;
+    fw.bubbles = new Set(rinseBubbles.filter(b=>!fw.mask[b.index]));
+    fw.reach = state.levelNum <= 3 ? 1.42 : .96;
     updateHud();
     checkpoint();
-    if (savedMask) checkWashComplete(activeFinaleWash);
+    if (savedMask) checkWashComplete(fw);
   }
 
   function stampFinalePoint(fw, px, py, radTex, radPx, filmCtx) {
@@ -1228,9 +1250,59 @@ export function startRugWash(hud, surface, publish, signal) {
     return delta;
   }
 
+  // The center of each lightning bubble is a cell in the saved wash mask.
+  // Clearing it also records the whole splash, so a restored rug never pays twice.
+  const rinseBubbles = [[4,5],[15,5],[9,15]].map(([col,row]) => ({
+    index:row*WASH_GRID+col, u:(col+.5)/WASH_GRID, v:(row+.5)/WASH_GRID
+  }));
+
+  function burstRinse(x,y,radius) {
+    if (reduceMotion.matches) return;
+    particles.push({kind:'ring',x,y,vx:0,vy:0,size:radius,life:0,maxLife:.52});
+    spawnSparkles(x,y,10,radius);
+    for (let i=0;i<16;i++) {
+      const a = (i+Math.random()*.7)*Math.PI/8;
+      const speed = radius*(3.6+Math.random()*3);
+      particles.push({kind:'soapy',x,y,vx:Math.cos(a)*speed,vy:Math.sin(a)*speed,
+        size:layout.cell*(.13+Math.random()*.23),life:0,maxLife:.4+Math.random()*.25});
+    }
+  }
+
+  function popRinseBubbles(fw,filmCtx) {
+    let popped = false;
+    const {rugX,rugY,rugSize} = layout;
+    for (const b of rinseBubbles) {
+      if (!fw.bubbles.has(b) || !fw.mask[b.index]) continue;
+      fw.bubbles.delete(b);
+      const x = rugX+b.u*rugSize, y = rugY+b.v*rugSize;
+      const radius = rugSize*.22;
+      stampFinalePoint(fw,x,y,TEX_SIZE*.225,radius,filmCtx);
+      burstRinse(x,y,radius);
+      popped = true;
+    }
+    if (popped) {
+      if (previewMode) return;
+      Audio.playBubbleBlast();
+      lobby.vibrate('medium');
+      if (!reduceMotion.matches) screenShake = Math.max(screenShake,3);
+    }
+  }
+
+  function beginSpray(fw) {
+    fw.started = fw.holding = true;
+    fw.lastSprayTime = fw.sprayDistance = 0;
+    Audio.startSpray();
+  }
+
+  function endSpray(fw) {
+    Audio.stopSpray();
+    fw.holding = false;
+    fw.pointerId = fw.lastSprayX = fw.lastSprayY = null;
+  }
+
   function applyFinaleSpray(fw, nowSec) {
     const texCell = TEX_SIZE / GRID;
-    const reach = state.levelNum <= 3 ? 1.42 : 0.96;
+    const reach = fw.reach;
     const radTex = texCell * reach;
     const radPx = layout.cell * (reach - 0.08);
     const filmCtx = workingSoakFilm ? workingSoakFilm.getContext('2d') : null;
@@ -1240,6 +1312,7 @@ export function startRugWash(hud, surface, publish, signal) {
       const dx = fw.x - fw.lastSprayX;
       const dy = fw.y - fw.lastSprayY;
       const dist = Math.hypot(dx, dy);
+      fw.sprayDistance += dist;
       const stepPx = Math.max(4, radPx * 0.42);
       const steps = Math.max(1, Math.min(24, Math.ceil(dist / stepPx)));
       for (let s = 1; s <= steps; s++) {
@@ -1255,6 +1328,7 @@ export function startRugWash(hud, surface, publish, signal) {
     const N = fw.gridN;
 
     if (delta > 0) {
+      popRinseBubbles(fw,filmCtx);
       fw.ratio = Math.min(1, fw.cleaned / (N * N));
       updateHud();
       // Limit synchronous storage writes during a continuous spray.
@@ -1262,17 +1336,14 @@ export function startRugWash(hud, surface, publish, signal) {
         fw.lastSave = nowSec;
         checkpoint();
       }
-      const gr = Math.max(0, Math.min(GRID - 1, Math.floor((fw.y - layout.rugY) / layout.cell)));
-      const gc = Math.max(0, Math.min(GRID - 1, Math.floor((fw.x - layout.rugX) / layout.cell)));
-      if (Math.random() < 0.6) {
-        revealFlashes.push({ r: gr, c: gc, life: 0, maxLife: 0.36 });
-      }
-      spawnSparkles(fw.x, fw.y, 2, layout.cell * 0.42);
+      if (!reduceMotion.matches) spawnSparkles(fw.x,fw.y,Math.min(2,delta),radPx*.84);
     }
 
-    if (nowSec - fw.lastAudioTime >= 0.08) {
-      fw.lastAudioTime = nowSec;
-      Audio.playSprayTick();
+    const elapsed = nowSec - fw.lastSprayTime;
+    if (elapsed >= 0.08) {
+      if (fw.lastSprayTime) Audio.moveSpray(fw.sprayDistance / (elapsed * layout.rugSize * 1.5));
+      fw.lastSprayTime = nowSec;
+      fw.sprayDistance = 0;
       const activeFinaleRunoffs = patioPuddles.filter(function (p) { return p.kind === 'finale'; }).length;
       if (Math.random() < 0.42 && activeFinaleRunoffs < 10) {
         const nx = Math.max(0.06, Math.min(0.94, (fw.x - layout.rugX) / layout.rugSize));
@@ -1299,27 +1370,16 @@ export function startRugWash(hud, surface, publish, signal) {
         });
       }
     }
-    screenShake = Math.max(screenShake, 1.5);
-    if (Math.random() < 0.9) {
-      if (delta > 0) {
-        spawnSpray(fw.x, fw.y, 4, 115, 0.34);
-        // Visible soapy foam flecks blasted away while actively rinsing dirty soap film
-        for (let k = 0; k < 2; k++) {
-          const ang = Math.random() * Math.PI * 2;
-          const spd = 45 + Math.random() * 95;
-          particles.push({
-            x: fw.x + (Math.random() - 0.5) * layout.cell * 0.65,
-            y: fw.y + (Math.random() - 0.5) * layout.cell * 0.65,
-            vx: Math.cos(ang) * spd,
-            vy: Math.sin(ang) * spd - 24,
-            size: 3.4 + Math.random() * 3.2,
-            life: 0,
-            maxLife: 0.36 + Math.random() * 0.24,
-            kind: 'soapy'
-          });
-        }
-      } else {
-        spawnSpray(fw.x, fw.y, 3, 95, 0);
+    if (delta && !reduceMotion.matches) {
+      // Throw little clumps off the wet edge, not out of the nozzle.
+      const count = Math.min(6,delta);
+      for (let i=0;i<count;i++) {
+        const a = Math.random()*Math.PI*2;
+        const dx = Math.cos(a), dy = Math.sin(a);
+        const speed = layout.cell*(2+Math.random()*3);
+        particles.push({kind:'soapy', x:fw.x+dx*radPx*.82, y:fw.y+dy*radPx*.82,
+          vx:dx*speed,vy:dy*speed-layout.cell,size:layout.cell*(.12+Math.random()*.19),
+          life:0,maxLife:.26+Math.random()*.26});
       }
     }
 
@@ -1331,8 +1391,9 @@ export function startRugWash(hud, surface, publish, signal) {
     if (!fw.finishing && fw.ratio >= (state.levelNum <= 3 ? 0.88 : 0.96)) {
       checkpoint();
       fw.finishing = true;
-      fw.holding = false;
+      endSpray(fw);
       fw.ratio = 1;
+      burstRinse(fw.x,fw.y,layout.rugSize*.36);
       const doneStage = fw.stage;
       if (workingSoakFilm) workingSoakFilm.getContext('2d').clearRect(0, 0, TEX_SIZE, TEX_SIZE);
       Audio.playClean();
@@ -1349,6 +1410,8 @@ export function startRugWash(hud, surface, publish, signal) {
   }
 
   function showCompletionModal() {
+    roundEvent('round_pass');
+    trackingRound = false;
     const before = profile.totalScore;
     const { stars } = finishOrder(profile, state);
     saveGame();
@@ -1399,8 +1462,10 @@ export function startRugWash(hud, surface, publish, signal) {
   listen(modalEl,'animationend',victorySound);
 
   function showFailureModal() {
+    roundEvent('round_fail');
+    trackingRound = false;
     const noSpace = Engine.movesLeft(state) > 0;
-    reviveAd = simulating() || previewMode ? '' : reviveUnit();
+    reviveAd = simulating() || previewMode ? '' : ivy ? ivy.tagFor('revive') : reviveUnit();
     find('revive-ad').textContent = 'Watch ad';
     find('revive-ad').hidden = !reviveAd;
     find('revive').classList.toggle('rewarded',!!reviveAd);
@@ -1492,17 +1557,16 @@ export function startRugWash(hud, surface, publish, signal) {
       const c = Math.floor((pos.x - layout.rugX) / layout.cell);
       if (profile.boosts <= 0 || !canAssist()) return;
       const prev = Engine.progress(state).value;
-      const foam = Array.from(getPlacedFoamGroups().values()).filter(group =>
-        group.cells.some(([y, x]) => y === r || x === c));
+      const foam = Array.from(getPlacedFoamGroups().values()).flatMap(group =>
+        group.cells.filter(([y,x]) => y===r || x===c || (Math.abs(y-r)<=1 && Math.abs(x-c)<=1)));
       const res = Engine.crossWash(state, r, c);
       if (res.valid) {
         aiming = false;
         beforePlacement = null;
         profile.boosts--;
-        Audio.playZap();
+        Audio.playCrossJet();
         checkpoint();
         updateHud();
-        if (!reduceMotion.matches) jetFlash = {r,c,age:0};
         triggerMoveAnimations(res, 'jet', foam, Engine.progress(state).value - prev);
       }
       return;
@@ -1510,9 +1574,9 @@ export function startRugWash(hud, surface, publish, signal) {
 
     // Bonus Finale: Hands-on High-Pressure Clear-Water Rinse after both puzzle sides are done!
     if (activeFinaleWash && !activeFinaleWash.finishing) {
-      const liftY = e.pointerType === 'touch' ? -touchLift(1.15) : 0;
-      activeFinaleWash.holding = true;
-      activeFinaleWash.started = true;
+      // Keep the fingertip inside the footprint even on the narrower late-game jet.
+      const liftY = e.pointerType === 'touch' ? -touchLift(.65) : 0;
+      beginSpray(activeFinaleWash);
       activeFinaleWash.pointerId = e.pointerId;
       activeFinaleWash.liftY = liftY;
       activeFinaleWash.lastSprayX = null;
@@ -1568,10 +1632,8 @@ export function startRugWash(hud, surface, publish, signal) {
       fw.x = fw.targetX;
       fw.y = fw.targetY;
       applyFinaleSpray(fw, performance.now() / 1000);
-      checkpoint();
+      releaseSpray();
       guideTime = 0;
-      fw.holding = false;
-      fw.pointerId = fw.lastSprayX = fw.lastSprayY = null;
       return;
     }
     if (!drag || e.pointerId !== drag.pointerId) return;
@@ -1621,13 +1683,15 @@ export function startRugWash(hud, surface, publish, signal) {
     releaseSpray();
   });
 
+  listen(surface, 'lostpointercapture', e => {
+    if (activeFinaleWash?.pointerId === e.pointerId) releaseSpray();
+  });
+  listen(window, 'blur', releaseSpray);
+
   function releaseSpray() {
     if (activeFinaleWash) {
+      endSpray(activeFinaleWash);
       checkpoint();
-      activeFinaleWash.holding = false;
-      activeFinaleWash.pointerId = null;
-      activeFinaleWash.lastSprayX = null;
-      activeFinaleWash.lastSprayY = null;
     }
   }
 
@@ -1643,8 +1707,9 @@ export function startRugWash(hud, surface, publish, signal) {
     Audio.playTool(button.id);
     lobby.vibrate('light');
     if (reduceMotion.matches) return;
+    if (hud.flashTool) return hud.flashTool(button.id);
     const direction = button === undo ? -1 : 1;
-    const color = button===undo ? '#ff4ca3' : button===rotate ? '#20eaff' :
+    const color = button===undo ? '#ff4ca3' : button===boost ? '#35ceff' : button===rotate ? '#20eaff' :
       button===btnRescue ? '#b6ff28' : '#ffdb17';
     button.animate?.([
       { boxShadow:'0 0 0 0 '+color, filter:'brightness(1)' },
@@ -1684,7 +1749,12 @@ export function startRugWash(hud, surface, publish, signal) {
       button.classList.add('loading-ad');
       updateHud();
       let status;
-      try { status = simulating() ? 'completed' : await showToolAd(signal); }
+      try {
+        const placement = button===btnRescue ? 'refresh' : button===boost ? 'cross_wash' : button.id;
+        if (simulating()) status = 'completed';
+        else if (ivy) status = await ivy.watch(placement,signal);
+        else status = await showToolAd(signal,window.TTMinis?.game || window.tt);
+      }
       catch { status = 'failed'; }
       finally {
         adPending = false;
@@ -1797,7 +1867,10 @@ export function startRugWash(hud, surface, publish, signal) {
     });
   }
   listen(find('resume'), 'click', () => dialogs.close(pause));
-  listen(btnRestart, 'click', () => dialogs.close(pause, () => startNewGame(currentPreset)));
+  listen(btnRestart, 'click', () => dialogs.close(pause, () => {
+    roundEvent('ingame_restart');
+    startNewGame(currentPreset);
+  }));
   listen(find('go-home'), 'click', () => dialogs.close(pause, () => returnHome(currentPreset)));
   listen(find('result-home'), 'click', () => dialogs.close(modalEl, () => returnHome()));
 
@@ -1827,7 +1900,10 @@ export function startRugWash(hud, surface, publish, signal) {
       const label = find('revive-ad');
       label.textContent = 'Loading…';
       let status;
-      try { status = await showRewardedAd(reviveAd,signal); }
+      try {
+        status = ivy ? await ivy.watch('revive',signal)
+          : await showRewardedAd(reviveAd,signal,window.TTMinis?.game || window.tt);
+      }
       catch { status = 'failed'; }
       finally {
         adPending = false;
@@ -1841,6 +1917,7 @@ export function startRugWash(hud, surface, publish, signal) {
     }
     dialogs.close(failModal, () => {
       if (!Engine.revive(state)) return;
+      trackingRound = !!ivy && !simulating();
       failDelay = guideTime = 0;
       checkpoint();
       updateHud();
@@ -1863,13 +1940,13 @@ export function startRugWash(hud, surface, publish, signal) {
     });
   });
 
-  const observer = new ResizeObserver(function () {
+  const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(function () {
     if (!state) return;
     computeLayout();
     if (previewMode && !playing) render(1);
     else if (home.hidden && blocked()) render(lastTs / 1000);
   });
-  observer.observe(surface);
+  observer?.observe(surface);
   listen(window, 'resize', () => { if (state) computeLayout(); });
 
   function moveToRinse(dt) {
@@ -1902,7 +1979,6 @@ export function startRugWash(hud, surface, publish, signal) {
     if (clearBurst && (clearBurst.age += dt) >= .88) clearBurst = null;
     if (rinseTransition) moveToRinse(dt);
     if (returning && (returning.piece !== state.tray[returning.slotIdx] || (returning.age += dt) >= (returning.rewind ? rewindDuration : .32))) returning = null;
-    if (jetFlash && (jetFlash.age += dt) >= jetDuration) jetFlash = null;
     if (trayEffect && (trayEffect.age += dt) >= trayDuration) trayEffect = null;
     if (delayed && (delayed.delay -= dt * 1000) <= 0) {
       const { callback } = delayed;
@@ -2079,6 +2155,11 @@ export function startRugWash(hud, surface, publish, signal) {
       const pw = activeWashers[i];
       const entering = pw.rawProgress < .14;
       pw.rawProgress = Math.min(1, pw.rawProgress + (dt * 1000) / pw.duration);
+      if (pw.jet) {
+        advanceCrossJet(pw,texCell);
+        if (pw.rawProgress >= 1) activeWashers.splice(i,1);
+        continue;
+      }
       if (entering && pw.rawProgress >= .14) {
         if (pw.dual) Audio.playScrubber(pw.duration * .74, true);
         else Audio.playPowerWasher(pw.duration * .74);
@@ -2252,7 +2333,11 @@ export function startRugWash(hud, surface, publish, signal) {
     // 5a. Bonus Finale Hands-on High-Pressure Clear-Water Rinse
     if (activeFinaleWash) {
       const fw = activeFinaleWash;
-      const follow = 1 - Math.exp(-dt * 24);
+      if (!fw.holding) {
+        fw.targetX = layout.rugX + layout.rugSize*.68;
+        fw.targetY = layout.rugY + layout.rugSize*.63;
+      }
+      const follow = !fw.holding && reduceMotion.matches ? 1 : 1 - Math.exp(-dt * (fw.holding ? 24 : 9));
       fw.x += (fw.targetX - fw.x) * follow;
       fw.y += (fw.targetY - fw.y) * follow;
       if (fw.holding) {
@@ -2313,7 +2398,14 @@ export function startRugWash(hud, surface, publish, signal) {
   }
 
   // A brief comic-style burst follows the game clock, including pause and resume.
-  const rewardStar = new Path2D('M0 -1L.30 -.41 .96 -.31 .49 .16 .59 .81 0 .51 -.59 .81 -.49 .16 -.96 -.31 -.30 -.41Z');
+  function rewardStar() {
+    ctx.beginPath();
+    ctx.moveTo(0,-1);
+    ctx.lineTo(.3,-.41); ctx.lineTo(.96,-.31); ctx.lineTo(.49,.16);
+    ctx.lineTo(.59,.81); ctx.lineTo(0,.51); ctx.lineTo(-.59,.81);
+    ctx.lineTo(-.49,.16); ctx.lineTo(-.96,-.31); ctx.lineTo(-.3,-.41);
+    ctx.closePath();
+  }
   function drawClearBurst(burst) {
     const {cell,rugX,rugY} = layout;
     const t = burst.age / .88;
@@ -2342,8 +2434,9 @@ export function startRugWash(hud, surface, publish, signal) {
     ctx.lineWidth = .24;
     ctx.fillStyle = '#ffdf38';
     if (!combo && burst.lines === 1) {
-      ctx.stroke(rewardStar);
-      ctx.fill(rewardStar);
+      rewardStar();
+      ctx.stroke();
+      ctx.fill();
       ctx.fillStyle = '#fff';
       ctx.beginPath(); ctx.arc(-.2,-.23,.13,0,Math.PI*2); ctx.fill();
     } else {
@@ -2362,7 +2455,16 @@ export function startRugWash(hud, surface, publish, signal) {
   }
 
   // Demonstrations are visual only. Never place a piece or spray on the player's behalf.
-  const hand = new Path2D('M0 24V3a5 5 0 0 1 10 0v13q5-5 10 1 6-3 10 2 9-1 9 8v10q0 9-6 15H9L-9 31q-4-6 2-8 3-1 7 4Z');
+  function drawHand() {
+    ctx.beginPath();
+    ctx.moveTo(0,24); ctx.lineTo(0,3); ctx.arc(5,3,5,Math.PI,Math.PI*2);
+    ctx.lineTo(10,16); ctx.quadraticCurveTo(15,11,20,17);
+    ctx.quadraticCurveTo(26,14,30,19); ctx.quadraticCurveTo(39,18,39,27);
+    ctx.lineTo(39,37); ctx.quadraticCurveTo(39,46,33,52);
+    ctx.lineTo(9,52); ctx.lineTo(-9,31); ctx.quadraticCurveTo(-13,25,-7,23);
+    ctx.quadraticCurveTo(-4,22,0,27); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+  }
   // Draw in board coordinates so effects stay attached through a resize.
   function bubble(x,y,r,color) {
     ctx.beginPath();
@@ -2420,7 +2522,7 @@ export function startRugWash(hud, surface, publish, signal) {
         ctx.translate(0,-d);
         ctx.scale(s*2,s*2);
         ctx.fillStyle='#fff';
-        ctx.fill(rewardStar);
+        rewardStar(); ctx.fill();
         ctx.restore();
       }
     }
@@ -2442,13 +2544,13 @@ export function startRugWash(hud, surface, publish, signal) {
     }
     ctx.lineJoin='round';
     for (const rect of [[rugX,y-cell/2,rugSize,cell],[x-cell/2,rugY,cell,rugSize]]) {
-      ctx.fillStyle='#ffdc282e';
+      ctx.fillStyle='#00ceff54';
       ctx.fillRect(...rect);
       ctx.lineWidth=cell*.08;
-      ctx.strokeStyle='#ff8a05';
+      ctx.strokeStyle='#007eda';
       ctx.strokeRect(...rect);
       ctx.lineWidth=cell*.04;
-      ctx.strokeStyle='#fff993';
+      ctx.strokeStyle='#b2ffff';
       ctx.strokeRect(...rect);
     }
     ctx.setLineDash([cell*.14,cell*.1]);
@@ -2463,21 +2565,21 @@ export function startRugWash(hud, surface, publish, signal) {
       ctx.strokeStyle='#551050';
       ctx.stroke();
       ctx.lineWidth=cell*.055;
-      ctx.strokeStyle='#e8ff1a';
+      ctx.strokeStyle='#74fff5';
       ctx.stroke();
     }
     ctx.translate(x,y);
     ctx.scale(cell,cell);
-    ctx.fillStyle='#fff42e';
-    ctx.strokeStyle='#531448';
+    ctx.fillStyle='#aaffff';
+    ctx.strokeStyle='#004e9b';
     ctx.lineWidth=.065;
     for (let i=0;i<4;i++) {
       ctx.rotate(Math.PI/2);
       const d=.38+.13*pulse;
       ctx.beginPath();
-      ctx.moveTo(0,d);
-      ctx.lineTo(.16,d+.2);
-      ctx.lineTo(-.16,d+.2);
+      ctx.moveTo(0,d+.22);
+      ctx.lineTo(.16,d);
+      ctx.lineTo(-.16,d);
       ctx.closePath();
       ctx.stroke(); ctx.fill();
     }
@@ -2521,40 +2623,141 @@ export function startRugWash(hud, surface, publish, signal) {
     ctx.restore();
   }
 
-  function drawJetFlash({r,c,age}) {
+  // Travel is measured in cells, so all four fronts keep pace even after a resize.
+  function advanceCrossJet(pw,texCell) {
+    const jet = pw.jet;
+    const {r,c,front:before,reach} = jet;
+    const t = Math.max(0, Math.min(1,(pw.rawProgress-.08)/.64));
+    const front = jet.front = reach*t*(1+.32*(1-t));
+    if (front <= before) return;
+
+    // The booster removes both layers on the cross and in its central 3x3 splash.
+    const x = (c+.5)*texCell, y = (r+.5)*texCell;
+    const d = front*texCell;
+    for (const layer of [workingLightMud,workingThickMud]) {
+      const g = layer.getContext('2d');
+      g.clearRect(x-d,r*texCell,d*2,texCell);
+      g.clearRect(c*texCell,y-d,texCell,d*2);
+      if (before < 1 && front >= 1) g.clearRect((c-1)*texCell,(r-1)*texCell,3*texCell,3*texCell);
+    }
+    for (const item of pw.debris) {
+      const dx = item.c-c, dy = item.r-r;
+      const distance = Math.max(.12,Math.abs(dx),Math.abs(dy));
+      if (before < distance && front >= distance)
+        flingDebrisAt(item.r,item.c,Math.atan2(dy,dx),layout.cell*7);
+    }
+    if (!reduceMotion.matches && !before) {
+      spawnSpray(layout.rugX+(c+.5)*layout.cell,layout.rugY+(r+.5)*layout.cell,12,layout.cell*5,.04);
+      screenShake = Math.max(screenShake,3);
+    }
+  }
+
+  function drawCrossFoam({jet,foam}) {
+    if (!foam.length || jet.front >= jet.reach) return;
     const {rugX,rugY,cell,rugSize} = layout;
-    const t = age/jetDuration;
+    const x = rugX+(jet.c+.5)*cell, y = rugY+(jet.r+.5)*cell;
+    const d = jet.front*cell;
     ctx.save();
     ctx.beginPath();
-    ctx.rect(rugX,rugY,rugSize,rugSize);
+    ctx.rect(rugX,y-cell/2,Math.max(0,x-d-rugX),cell);
+    ctx.rect(x+d,y-cell/2,Math.max(0,rugX+rugSize-x-d),cell);
+    ctx.rect(x-cell/2,rugY,cell,Math.max(0,y-d-rugY));
+    ctx.rect(x-cell/2,y+d,cell,Math.max(0,rugY+rugSize-y-d));
+    if (jet.front < 1) {
+      for (const dx of [-1.5,.5]) for (const dy of [-1.5,.5])
+        ctx.rect(x+dx*cell,y+dy*cell,cell,cell);
+    }
     ctx.clip();
-    ctx.translate(rugX+(c+.5)*cell,rugY+(r+.5)*cell);
-    splashRing(0,0,cell*2.28,t,'#ff7905','#ffe928');
-    ctx.globalAlpha = 1-t*t;
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
-    const length = Math.min(1,t*2.9)*rugSize;
-    const beams = ctx.createLinearGradient(0,-cell*.6,0,cell*.6);
-    beams.addColorStop(0,'#ff690000');
-    beams.addColorStop(.5,'#fff759eb');
-    beams.addColorStop(1,'#ff690000');
-    for (let k=0;k<4;k++) {
-      ctx.rotate(Math.PI/2);
-      ctx.fillStyle = beams;
-      ctx.fillRect(0,-cell*.6,length,cell*1.2);
-      ctx.beginPath();
-      ctx.moveTo(0,0);
-      for (let i=1;i<=20;i++) {
-        const jag = Math.sin(i*11+k*5+Math.floor(t*8))*cell*.15;
-        ctx.lineTo(length*i/20,jag);
-      }
-      for (const [color,width] of [['#ff7c1699',.45],['#ffdf19',.24],['#fff',.095]]) {
-        ctx.strokeStyle = color;
-        ctx.lineWidth = width*cell;
+    Tex.drawFoamPiece(ctx,foam,cell,rugX,rugY,{seed:boardFoamSeed,boardLocked:true,foamTime:foamClock,tint:currentSoapTint()});
+    ctx.restore();
+  }
+
+  function drawCrossJet({r,c,front,lengths},t) {
+    const {rugX,rugY,cell,rugSize} = layout;
+    const x = rugX+(c+.5)*cell, y = rugY+(r+.5)*cell;
+    const still = reduceMotion.matches;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(rugX-cell*.38,rugY-cell*.38,rugSize+cell*.76,rugSize+cell*.76);
+    ctx.clip();
+    ctx.translate(x,y);
+    ctx.scale(cell,cell);
+    const fade = Math.min(1,(1-t)*3.6);
+    const foam = Tex.bubbleSprite();
+    const stream = ctx.createLinearGradient(0,-.5,0,.5);
+    stream.addColorStop(0,'#0077f8aa');
+    stream.addColorStop(.14,'#00eaffef');
+    stream.addColorStop(.46,'#aafffff5');
+    stream.addColorStop(.78,'#18d8ffe5');
+    stream.addColorStop(1,'#035beab3');
+    ctx.lineCap='round';
+    for (let i=0;i<4;i++) {
+      const length = lengths[i], head = Math.min(front,length);
+      ctx.save();
+      ctx.rotate(i*Math.PI/2);
+      ctx.globalAlpha = fade*(still ? .46 : .92);
+      ctx.fillStyle = stream;
+      if (still) ctx.fillRect(0,-.5,head,1);
+      if (!still && head > .12) {
+        // Taper the stream behind the front as the pressure drops.
+        const width = .41*fade+.05;
+        ctx.beginPath();
+        for (const sign of [-1,1]) {
+          for (let j=0;j<=12;j++) {
+            const u = sign===1 ? 1-j/12 : j/12;
+            const swell = .055*Math.sin(11*u-34*t+i+sign)+.036*Math.sin(27*u-55*t);
+            const v = sign*(width*(.72+.34*u)+swell);
+            ctx.lineTo(u*head,v);
+          }
+        }
+        ctx.closePath();
+        ctx.fill();
+        // Long, offset highlights race under a rolling lip of white water.
+        ctx.beginPath();
+        for (let j=0;j<9;j++) {
+          const v = (j-4)*width*.22;
+          const end = ((t*2.8+j*.381+i*.17)%1)*head;
+          const start = Math.max(0,end-.38-(j%3)*.46);
+          ctx.moveTo(start,v*.74);
+          ctx.quadraticCurveTo((start+end)/2,v+.09*Math.sin(j*18+t*23),end,v);
+        }
+        ctx.lineWidth=.04;
+        ctx.strokeStyle='#ffffffd9';
         ctx.stroke();
+        for (let j=0;j<7;j++) {
+          const u = (j*.618+t*1.9)%1;
+          const v = (j%2 ? 1 : -1)*width*(.74+.3*u);
+          const size = .10+.09*Math.sin(19*t+j*11);
+          ctx.drawImage(foam,head*u-size/2,v-size/2,size,size);
+        }
+        const spill = Math.min(1,Math.max(0,(front-length)*1.1+(t-.72)*5));
+        ctx.globalAlpha = fade*(1-spill);
+        for (let j=0;j<10;j++) {
+          const v = j/9-.5;
+          const size = .32+.105*Math.sin(38*t+j*7);
+          const u = head+.13-v*v*.6+.06*Math.sin(43*t+j*5)+spill*.22;
+          ctx.drawImage(foam,u-size/2,v-size/2,size,size);
+        }
+        for (let j=0;j<6;j++) {
+          const f = (t*6+j*.387)%1, v = (j/5-.5)*(.8+f*.86);
+          const size = .16*(1-f)+.05;
+          ctx.drawImage(foam,head+.63*f,v-size/2,size*1.5,size);
+        }
+      }
+      ctx.restore();
+    }
+    if (!still && front > 0) {
+      const burst = Math.min(1,(t-.08)/.43);
+      ctx.globalAlpha = fade;
+      for (let j=0;j<24;j++) {
+        const angle = j*2.4;
+        const radius = j%3 ? .35+.09*Math.sin(31*t+j) : .28+1.4*burst;
+        const size = j%3 ? .26+.08*Math.cos(41*t+j) : .52*(1-burst);
+        if (size>0) ctx.drawImage(foam,radius*Math.cos(angle)-size/2,radius*Math.sin(angle)-size/2,size,size);
       }
     }
     ctx.restore();
+    if (!still && t<.1) bubble(x,y-cell*.74*(1-t*10),cell*(.23+2.2*t),'#00dfff');
   }
 
   function drawToolTrail(x,y,endX,endY,t,rewind) {
@@ -2586,7 +2789,7 @@ export function startRugWash(hud, surface, publish, signal) {
   function drawGesture(guide) {
     const {cell, rugX, rugY, rugSize, slots} = layout;
     const rinse = activeFinaleWash && !activeFinaleWash.finishing && !activeFinaleWash.holding &&
-      (!activeFinaleWash.started || (state.levelNum <= 3 && guideTime > 2));
+      !activeFinaleWash.cleaned && !activeFinaleWash.started;
     if (!aiming && !rinse && (!guide || state.completed || state.finalRinseReady ||
         !state.tray[guide.slot] || (state.levelNum > 3 && guideTime >= 5.2) || reduceMotion.matches)) return;
     const t = guideTime % 2.6;
@@ -2602,11 +2805,13 @@ export function startRugWash(hud, surface, publish, signal) {
       aimCross(r,c,repeat ? (t%1.3)/1.3 : 0);
     } else if (rinse) {
       const sweep = repeat ? u : .5;
-      x = rugX + rugSize * (.23 + .54 * sweep);
-      y = rugY + rugSize * (.62 - .22 * Math.sin(sweep * Math.PI));
+      const start = rinseBubbles[0], end = rinseBubbles[1];
+      x = rugX + rugSize * (start.u + (end.u-start.u)*sweep);
+      y = rugY + rugSize * (start.v + .88*sweep*(1-sweep));
       ctx.beginPath();
-      ctx.moveTo(rugX + rugSize * .23, rugY + rugSize * .62);
-      ctx.quadraticCurveTo(rugX + rugSize * .5, rugY + rugSize * .18, rugX + rugSize * .77, rugY + rugSize * .62);
+      ctx.moveTo(rugX + rugSize * start.u, rugY + rugSize * start.v);
+      ctx.quadraticCurveTo(rugX + rugSize*.5,rugY + rugSize*(start.v+.44),
+        rugX + rugSize*end.u,rugY + rugSize*end.v);
       ctx.strokeStyle = '#ffffffdf';
       ctx.lineWidth = 3;
       ctx.setLineDash([4,7]);
@@ -2650,8 +2855,7 @@ export function startRugWash(hud, surface, publish, signal) {
       ctx.fillStyle = '#fffdf5';
       ctx.strokeStyle = '#194657';
       ctx.lineJoin = 'round';
-      ctx.fill(hand);
-      ctx.stroke(hand);
+      drawHand();
     }
     ctx.restore();
   }
@@ -2661,11 +2865,11 @@ export function startRugWash(hud, surface, publish, signal) {
     const { w, h, dpr, rugX, rugY, rugSize, cell, dockX, dockY, dockW, dockH, slots } = layout;
 
     ctx.save();
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    if (screenShake > 0.2) {
-      ctx.translate((Math.random() - 0.5) * screenShake * 2, (Math.random() - 0.5) * screenShake * 2);
-    }
+    // Keep the board and rectangular tool clip on physical pixels during a shake.
+    const shakeX = screenShake > .2 ? Math.round((Math.random()*2-1)*screenShake*dpr) : 0;
+    const shakeY = screenShake > .2 ? Math.round((Math.random()*2-1)*screenShake*dpr) : 0;
+    ctx.setTransform(dpr,0,0,dpr,shakeX,shakeY);
 
     // 1. Sunlit stone wash patio background
     if (deckCanvas) ctx.drawImage(deckCanvas, 0, 0, w, h);
@@ -3249,7 +3453,7 @@ export function startRugWash(hud, surface, publish, signal) {
       if (qw.type === 'row') ctx.rect(rugX, rugY + qw.index * cell - 10, rugSize, cell + 20);
       else ctx.rect(rugX + qw.index * cell - 10, rugY, cell + 20, rugSize);
       ctx.clip();
-      const merged = (qw.originalFoam && qw.originalFoam.length > 0) ? flattenFoamGroups(qw.originalFoam) : qw.foamCells;
+      const merged = qw.merged ??= qw.originalFoam?.length ? flattenFoamGroups(qw.originalFoam) : qw.foamCells;
       Tex.drawFoamPiece(ctx, merged, cell, rugX, rugY, { seed: boardFoamSeed, boardLocked: true, foamTime, tint: currentSoapTint() });
       ctx.restore();
     }
@@ -3257,7 +3461,7 @@ export function startRugWash(hud, surface, publish, signal) {
     // Live blade-clipped foam ahead of active squeegees (ONE unbroken merged foam blanket shoved pixel-by-pixel!)
     for (let i = 0; i < activeWipes.length; i++) {
       const w = activeWipes[i];
-      if (!w.foamCells || w.foamCells.length === 0) continue;
+      if (!w.foamCells?.length || w.progress*rugSize >= rugSize+10) continue;
       ctx.save();
       ctx.beginPath();
       if (w.type === 'row') {
@@ -3268,7 +3472,7 @@ export function startRugWash(hud, surface, publish, signal) {
         ctx.rect(rugX + w.index * cell - 10, bladeY, cell + 20, Math.max(0, rugY + rugSize - bladeY + 10));
       }
       ctx.clip();
-      const merged = (w.originalFoam && w.originalFoam.length > 0) ? flattenFoamGroups(w.originalFoam) : w.foamCells;
+      const merged = w.merged ??= w.originalFoam?.length ? flattenFoamGroups(w.originalFoam) : w.foamCells;
       Tex.drawFoamPiece(ctx, merged, cell, rugX, rugY, { seed: boardFoamSeed, boardLocked: true, foamTime, tint: currentSoapTint() });
       ctx.restore();
     }
@@ -3276,6 +3480,10 @@ export function startRugWash(hud, surface, publish, signal) {
     // Keep Power Washer foam seamlessly fused ahead of sweeping fan jet!
     for (let i = 0; i < activeWashers.length; i++) {
       const pw = activeWashers[i];
+      if (pw.jet) {
+        drawCrossFoam(pw);
+        continue;
+      }
       ctx.save();
       ctx.beginPath();
       if (pw.axis === 'col') {
@@ -3324,9 +3532,12 @@ export function startRugWash(hud, surface, publish, signal) {
       if (w.segments) {
         const row = w.type === 'row';
         ctx.save();
+        // Clip only the tray side. The other three sides are already canvas edges.
+        ctx.setTransform(1,0,0,1,0,0);
         ctx.beginPath();
-        ctx.rect(0, 0, layout.verticalTray ? dockX : layout.w, layout.verticalTray ? layout.h : dockY);
+        ctx.rect(0,0,canvas.width,Math.floor(dockY*dpr)+shakeY);
         ctx.clip();
+        ctx.setTransform(dpr,0,0,dpr,shakeX,shakeY);
         const toolPosition = (w.toolProgress ?? w.progress) * rugSize;
         ctx.translate(rugX + (row ? toolPosition : (w.index + 0.5) * cell),
           rugY + (row ? (w.index + 0.5) * cell : toolPosition));
@@ -3393,6 +3604,10 @@ export function startRugWash(hud, surface, publish, signal) {
     for (let i = 0; i < activeWashers.length; i++) {
       const pw = activeWashers[i];
       const rp = pw.rawProgress;
+      if (pw.jet) {
+        drawCrossJet(pw.jet,rp);
+        continue;
+      }
       let enterK = 1, alpha = 1;
       if (rp < 0.14) {
         enterK = 1 - Math.pow(1 - rp / 0.14, 2);
@@ -3455,31 +3670,15 @@ export function startRugWash(hud, surface, publish, signal) {
       const sy = rugY + activeFinalRinse.progress * rugSize;
       ctx.save();
       ctx.beginPath();
-      ctx.rect(0, 0, layout.verticalTray ? dockX : layout.w, layout.verticalTray ? layout.h : dockY);
+      ctx.rect(0, 0, layout.w, dockY);
       ctx.clip();
       ctx.globalAlpha = alpha;
       Tex.drawSqueegee(ctx, rugX + rugSize * 0.5, sy, rugSize * 1.04, 'grand', activeFinalRinse.progress, 0.35 + activeFinalRinse.progress * 0.7, currentMudTint(), -Math.PI * 0.5, 0, liftZ);
       ctx.restore();
     }
 
-    // Bonus Finale: Hands-on Clear-Water Power Washer Nozzle & Spray Jet!
     if (activeFinaleWash) {
-      const fw = activeFinaleWash;
-      const pulse = 0.5 + 0.5 * Math.sin(nowSec * 7);
-      const handX = Math.max(rugX, Math.min(rugX + rugSize, fw.x + 52));
-      const handY = h + 45;
-      Tex.drawPowerWasherJet(ctx, handX, handY, fw.x, fw.y, cell * 1.55, nowSec, fw.holding ? 1 : 0.72 + pulse * 0.22);
-
-      if (!fw.started) {
-        ctx.save();
-        ctx.strokeStyle = 'rgba(255, 255, 255, ' + (0.55 + pulse * 0.35).toFixed(3) + ')';
-        ctx.lineWidth = 2.6;
-        ctx.setLineDash([7, 6]);
-        ctx.beginPath();
-        ctx.arc(fw.x, fw.y, cell * (0.85 + pulse * 0.12), 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-      }
+      Tex.drawRinse(ctx,layout,activeFinaleWash,reduceMotion.matches ? 0 : nowSec);
     }
 
     // 4. Frosted ceramic bottom soap tray dock (cleanly hidden during Bonus Finale Clear-Water Rinse!)
@@ -3601,15 +3800,11 @@ export function startRugWash(hud, surface, publish, signal) {
         ctx.quadraticCurveTo(0, 0, -r, 0);
         ctx.quadraticCurveTo(0, 0, 0, -r);
         ctx.fill();
+      } else if (p.kind === 'ring') {
+        splashRing(p.x,p.y,p.size*1.16,t,'#00c8ff','#9affef');
       } else if (p.kind === 'soapy') {
-        ctx.fillStyle = 'rgba(226, 228, 224, 0.88)';
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-        ctx.beginPath();
-        ctx.arc(p.x - p.size * 0.25, p.y - p.size * 0.25, p.size * 0.42, 0, Math.PI * 2);
-        ctx.fill();
+        const r = p.size*(1-t*.55);
+        ctx.drawImage(Tex.bubbleSprite(),p.x-r,p.y-r,r*2,r*2);
       } else if (p.kind === 'muddrop') {
         ctx.fillStyle = currentMudTint();
         ctx.beginPath();
@@ -3626,7 +3821,6 @@ export function startRugWash(hud, surface, publish, signal) {
 
     if (!drag && !activeFlip && !activeRugSwap && !activeFinalRinse) {
       if (clearBurst && !aiming && !reduceMotion.matches) drawClearBurst(clearBurst);
-      if (jetFlash) drawJetFlash(jetFlash);
       if (!pilot && !returning) drawGesture(guide);
     }
     if (pilot && drag) {
@@ -3637,8 +3831,7 @@ export function startRugWash(hud, surface, publish, signal) {
       ctx.fillStyle = '#fffdf5';
       ctx.strokeStyle = '#194657';
       ctx.lineWidth = 3;
-      ctx.fill(hand);
-      ctx.stroke(hand);
+      drawHand();
       ctx.restore();
     }
 
@@ -3684,6 +3877,10 @@ export function startRugWash(hud, surface, publish, signal) {
 
   function boot() {
     if (signal.aborted) return;
+    if (!previewMode && typeof window.createImageBitmap === 'function') {
+      const back = profile.run?.state.side === 'back';
+      Tex.warmSqueegee(back ? 'back' : Engine.PRESETS[lobby.selectedLevel()].dirtTheme);
+    }
     lobby.loaded();
     find('debug-toggle').disabled = false;
     if (!previewMode) return;
@@ -3819,7 +4016,7 @@ export function startRugWash(hud, surface, publish, signal) {
     dispose: function () {
       if (activeFinaleWash) checkpoint();
       playing = false;
-      observer.disconnect();
+      observer?.disconnect();
       Audio.dispose();
     }
   };

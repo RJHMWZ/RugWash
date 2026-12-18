@@ -1,3 +1,6 @@
+// Shared timing and maximum scale for the native canvas and editor preview.
+export const resultPulse = { delay: 320, period: 1800, scale: 1.035 };
+
 // Keep the backdrop mounted until the exit finishes so taps never reach the board.
 export function createDialogs(signal) {
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');

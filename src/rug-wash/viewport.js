@@ -1,3 +1,6 @@
+// Fractions of the sample rug. The wash line runs from x + tilt to x - tilt.
+export const HOME_SWEEP = { travel: .32, tilt: .11 };
+
 // Host APIs report logical window coordinates. DOM layout and input use CSS pixels.
 function read(api, method) {
   try { return api[method]?.() || {}; } catch { return {}; }
@@ -33,6 +36,17 @@ export function hostInsets(width, height, apis) {
   return insets;
 }
 
+// Use the same portrait coordinates for the DOM and TT, including on short windows.
+export function portraitFrame(width, height, safe) {
+  if (width < height) return { width, height, x: 0, scale: 1, insets: safe };
+  const scale = height / 720;
+  const x = (width - 405 * scale) / 2;
+  return { width: 405, height: 720, x, scale, insets: {
+    top: safe.top / scale, bottom: safe.bottom / scale,
+    left: Math.max(0, safe.left - x) / scale, right: Math.max(0, safe.right - x) / scale
+  } };
+}
+
 export function bindViewport(host, signal) {
   const old = document.querySelector('meta[name="viewport"]');
   const meta = old || document.createElement('meta');
@@ -45,17 +59,20 @@ export function bindViewport(host, signal) {
   const visual = window.visualViewport;
   const apis = () => [window.TTMinis?.game, window.tt, window.TTMinis, window.jssdk];
   function refresh() {
-    const width = Math.round(visual?.width || window.innerWidth);
-    const height = Math.round(visual?.height || window.innerHeight);
-    if (!width || !height) return;
+    const w = Math.round(visual?.width || window.innerWidth);
+    const h = Math.round(visual?.height || window.innerHeight);
+    if (!w || !h) return;
+    const {width,height,x,scale,insets} = portraitFrame(w,h,hostInsets(w,h,apis()));
+    host.style.transform = scale === 1 ? 'none' : 'scale(' + scale + ')';
+    host.style.setProperty('--view-scale', String(scale));
+    host.style.setProperty('--side-gap', x + 'px');
     host.style.setProperty('--view-width', width + 'px');
     host.style.setProperty('--view-height', height + 'px');
     host.style.setProperty('--dialog-scale', String(Math.max(1, Math.min(width / 430, height / 750))));
     host.style.width = width + 'px';
     host.style.height = height + 'px';
-    host.style.left = (visual?.offsetLeft || 0) + 'px';
+    host.style.left = (x + (visual?.offsetLeft || 0)) + 'px';
     host.style.top = (visual?.offsetTop || 0) + 'px';
-    const insets = hostInsets(width, height, apis());
     for (const edge of Object.keys(insets))
       host.style.setProperty('--host-' + edge, insets[edge] + 'px');
   }
@@ -87,7 +104,6 @@ export function bindViewport(host, signal) {
 
 // Work in CSS pixels, including for pointer hit tests. Only the backing store uses DPR.
 export function boardLayout(w, h, ratio, rinsing = false) {
-  const verticalTray = w >= h * 1.06;
   const dpr = Math.min(ratio || 1, 2.5, 4096 / Math.max(w, h), Math.sqrt(2500000 / (w * h)));
   // First reserve the compact tray and margins. Spend extra portrait height
   // on the three touch targets before adding space around the square rug.
@@ -101,25 +117,23 @@ export function boardLayout(w, h, ratio, rinsing = false) {
   const top = Math.max(36, Math.min(w, h) * .06);
   const bottom = Math.max(8, Math.min(w, h) * .026);
   const gap = Math.max(26, Math.min(w, h) * .064);
-  const traySpace = verticalTray ? Math.min(w * .24, h * .31) : Math.min(h * .20, w * .29);
-  const availableW = w - 2 * edge - (verticalTray ? traySpace + gap : 0);
-  const availableH = h - top - bottom - (verticalTray ? h * .04 : traySpace + gap);
+  const traySpace = Math.min(h * .20, w * .29);
+  const availableW = w - 2 * edge;
+  const availableH = h - top - bottom - traySpace - gap;
   const rugSize = Math.max(8, Math.floor(Math.min(availableW, availableH) / 8) * 8);
   const extra = Math.max(0, availableH - rugSize);
-  const growth = verticalTray ? 0 : Math.min(extra * .5, w * .37 - traySpace);
+  const growth = Math.min(extra * .5, w * .37 - traySpace);
   const free = extra - growth;
   const rugX = Math.round(edge + (availableW - rugSize) / 2);
-  const rugY = Math.round(top + free * (verticalTray ? .45 : .38));
-  const dockW = verticalTray ? traySpace : Math.min(w - 16, Math.max(256, rugSize + w * .03));
-  const dockH = verticalTray ? Math.min(h - 20, rugSize + 12) : traySpace + growth;
-  const dockX = verticalTray ? rugX + rugSize + gap : (w - dockW) / 2;
-  const dockY = verticalTray ? rugY - 6 : rugY + rugSize + gap + free * .38;
-  const slotW = verticalTray ? dockW : dockW / 3;
-  const slotH = verticalTray ? dockH / 3 : dockH;
+  const rugY = Math.round(top + free * .38);
+  const dockW = Math.min(w - 16, Math.max(256, rugSize + w * .03));
+  const dockH = traySpace + growth;
+  const dockX = (w - dockW) / 2;
+  const dockY = rugY + rugSize + gap + free * .38;
+  const slotW = dockW / 3;
   const slots = [0, 1, 2].map(i => ({
-    cx: dockX + slotW * (verticalTray ? .5 : i + .5),
-    cy: dockY + slotH * (verticalTray ? i + .5 : .5),
-    w: slotW, h: slotH
+    cx: dockX + slotW * (i + .5), cy: dockY + dockH / 2,
+    w: slotW, h: dockH
   }));
-  return { w, h, dpr, rinsing, rugX, rugY, rugSize, cell: rugSize / 8, dockX, dockY, dockW, dockH, slots, verticalTray };
+  return { w, h, dpr, rinsing, rugX, rugY, rugSize, cell: rugSize / 8, dockX, dockY, dockW, dockH, slots };
 }

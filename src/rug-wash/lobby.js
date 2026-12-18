@@ -74,7 +74,7 @@ export function createLobby(find, listen, preview, dialogs, enter) {
       button.setAttribute('aria-label', ['Level ' + preset.levelNum, preset.name, status].filter(Boolean).join(', '));
       button.textContent = preset.levelNum;
       if (button.disabled) {
-        button.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 20 20" aria-hidden="true">' +
+        button.insertAdjacentHTML?.('beforeend', '<svg viewBox="0 0 20 20" aria-hidden="true">' +
           '<path d="M6 9V6a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2.5"/>' +
           '<rect x="3" y="8" width="14" height="11" rx="3" fill="currentColor"/></svg>');
       } else if (record) {
@@ -86,7 +86,7 @@ export function createLobby(find, listen, preview, dialogs, enter) {
       list.append(button);
     });
     dialogs.open(gallery);
-    list.querySelector('.is-current')?.scrollIntoView({block:'nearest'});
+    list.querySelector('.is-current')?.scrollIntoView?.({block:'nearest'});
   }
 
   function show(resume) {
