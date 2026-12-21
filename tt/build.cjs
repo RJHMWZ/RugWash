@@ -37,12 +37,14 @@ async function iconsFromSVG(page) {
   const hud=esbuild.buildSync({entryPoints:[path.join(src,'hud.ts')],bundle:true,write:false,format:'iife',globalName:'hud'}).outputFiles[0];
   await page.addScriptTag({content:hud.text});
   // Rasterize the project's original SVG sprites at build time. No HTML or SVG runtime.
-  const icons={logo:'.logo',cup:'.cup',gear:'#settings svg',pause:'#pause svg',
+  const icons={logo:'.logo',cup:'.cup',gear:'#settings svg',leaderboard:'#home-rank svg',pause:'#pause svg',
+    playFace:'#play .play-face',playSymbol:'#play .play-symbol',
     ...Object.fromEntries(['hint','rotate','btn-rescue','undo','boost'].map(n=>[n,'#'+n+' svg']))};
+  const sizes={logo:[720,392],playFace:[432,144],playSymbol:[96,96]};
   await page.setViewportSize({width:800,height:450});
   await page.evaluate(()=>{window.original=document.createElement('template');original.innerHTML=hud.markup;document.body.style.margin='0'});
   for(const [key,selector] of Object.entries(icons)) {
-    const [width,height]=key==='logo'?[720,392]:[144,144];
+    const [width,height]=sizes[key] || [144,144];
     await page.evaluate(([selector,w,h])=>{
       document.querySelector('body > svg')?.remove();
       const svg=original.content.querySelector(selector).cloneNode(true);

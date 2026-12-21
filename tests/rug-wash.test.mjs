@@ -105,12 +105,14 @@ test('victory score persists, imports old records once and ignores level jumps',
   disk.setItem('rugwash_profile_v3',JSON.stringify({records:{persian:{stars:3,best:2}}}));
   const profile=readProfile(disk);
   assert.equal(profile.totalScore,270);
+  assert.equal(profile.lastAward,0);
   jumpToOrder(profile,'moss');
   assert.equal(profile.totalScore,270);
   finishOrder(profile,{presetId:'moss',moveCount:4,boostsUsed:1});
   saveProfile(disk,profile);
   const recovered = readProfile(disk);
   assert.equal(recovered.totalScore,470);
+  assert.equal(recovered.lastAward,200);
   saveProfile(disk,recovered);
   assert.equal(readProfile(disk).totalScore,470);
 });

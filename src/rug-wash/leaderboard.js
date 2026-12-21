@@ -277,7 +277,7 @@ export function createLeaderboard(find,listen,signal,celebrate) {
       // Hand scrolling back at impact while the last sparks finish independently.
       let y = f.y;
       if (!panel.classList.contains('landed')) {
-        points.textContent = '+' + fmt(f.points) + ' PTS';
+        points.textContent = (before === after ? fmt(after) : '+' + fmt(f.points)) + ' PTS';
         gain.textContent = climb ? fmt(f.up) : '#' + end;
         viewport.style.setProperty('--lift',f.lift);
         mine.style.setProperty('--pulse',f.pulse);

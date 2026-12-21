@@ -49,11 +49,71 @@ const crossWashIcon = toolArt('jet','#4ef7ff','#0062ed',`
   <path d="M22 26Q24 21 30 15M10 41L16 44M48 44L54 41M30 54Q32 57 35 54" fill="none" stroke="#fff" stroke-width="3.4"/>
   ${eye(32,36,12.5)}`);
 const cup = '<svg class="cup" viewBox="0 0 36 36" aria-hidden="true" stroke="#7b350d" stroke-width="2" stroke-linejoin="round"><path fill="#ffae14" d="M8 6H1q0 12 11 14l1-4q-7-1-7-6h4Zm20 0h7q0 12-11 14l-1-4q7-1 7-6h-4Z"/><path fill="#ffdc38" d="M7 3h22q0 16-9 19v5l6 2v4H10v-4l6-2v-5Q7 19 7 3Z"/><path d="M10 6h16M13 30h10" stroke="#fffaa3"/><path d="m18 8 2 4 4 .5-3 3 .5 4-3.5-2-3.5 2 .5-4-3-3 4-.5Z" fill="#ff941c" stroke="none"/></svg>';
-const gear = '<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#fffbed" stroke="#166080" stroke-width="2.5" stroke-linejoin="round" fill-rule="evenodd" d="M20 3h8l1 5 4 2 5-3 5 6-3 4 1 4 5 1v7l-5 1-2 4 3 4-6 5-4-3-4 1-1 5h-7l-1-5-4-2-4 3-6-6 3-4-1-4-5-1v-7l5-1 2-4-3-4 6-5 4 3 3-1z M24 16a8 8 0 1 0 0 16 8 8 0 1 0 0-16"/></svg>';
+
+// Each home icon is also rasterized in isolation for the mini-game.
+function goldGradient(id:string) {
+  return `<linearGradient id="${id}" x2="0" y2="1">
+    <stop stop-color="#fff888"/><stop offset=".38" stop-color="#ffda28"/><stop offset="1" stop-color="#ff8713"/>
+  </linearGradient>`;
+}
+const gear = `<svg viewBox="0 0 64 64" aria-hidden="true" stroke="#340e58" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round">
+  <defs>
+    <linearGradient id="gear-aqua" x2="0" y2="1">
+      <stop stop-color="#d9ffff"/><stop offset=".4" stop-color="#56f9ff"/>
+      <stop offset=".84" stop-color="#0098ff"/><stop offset="1" stop-color="#3854ee"/>
+    </linearGradient>
+    ${goldGradient('gear-gold')}
+  </defs>
+  <path fill="url(#gear-aqua)" d="M29 3h6q2 0 2.5 2l1 5Q41 11 43 12l4-3q2-1.5 4 .5l4 4q2 2 0 4L52 21q1 2 2 4.5l5 1
+    Q61 27 61 29v6q0 2-2 2.5l-5 1Q53 41 52 43l3 4q1.5 2-.5 4l-4 4q-2 2-4 0L43 52q-2 1-4.5 2l-1 5
+    Q37 61 35 61h-6q-2 0-2.5-2l-1-5Q23 53 21 52l-4 3q-2 1.5-4-.5l-4-4q-2-2 0-4L12 43q-1-2-2-4.5l-5-1
+    Q3 37 3 35v-6q0-2 2-2.5l5-1Q11 23 12 21l-3-4q-1.5-2 .5-4l4-4q2-2 4 0L21 12q2-1 4.5-2l1-5Q27 3 29 3Z"/>
+  <path d="M13 16l3-3M30 7h4M7 31v3" stroke="#fff" stroke-width="2.8"/>
+  <circle cx="32" cy="32" r="14" fill="url(#gear-gold)"/>
+  <circle cx="32" cy="32" r="8" fill="#6425ae" stroke-width="2.8"/>
+  <path d="M28 31q1-3 4-3" fill="none" stroke="#efe1ff" stroke-width="2.2"/>
+  <g stroke-width="2.3">
+    <circle cx="52" cy="13" r="6.2" fill="#81f6ff"/>
+    <circle cx="59" cy="5" r="3.3" fill="#d9ffff"/>
+    <path d="M49 13q0-2 2-2" fill="none" stroke="white"/>
+  </g>
+</svg>`;
+
+const leaderboardIcon = `<svg viewBox="0 0 64 64" aria-hidden="true" stroke="#340e58" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
+  <defs>${goldGradient('podium-gold')}</defs>
+  <path fill="#ffb41c" fill-rule="evenodd" d="M20 8H6q0 19 18 19Zm-3 6h-5q1 5 7 7ZM44 8h14q0 19-18 19Zm3 6h5q-1 5-7 7Z"/>
+  <path fill="url(#podium-gold)" d="M15 4h34q-1 21-13 25v7h-8v-7Q16 25 15 4Z"/>
+  <path d="M20 8h24" stroke="#fffcdc"/>
+  <path fill="#fffbd3" stroke="#ed8000" stroke-width="1.6" d="m32 10 2.6 5 5.6.8-4 4 .9 5.5-5.1-2.6-5.1 2.6.9-5.5-4-4 5.6-.8Z"/>
+  <rect x="2" y="40" width="23" height="20" rx="4" fill="#79e9ff"/>
+  <rect x="39" y="43" width="23" height="17" rx="4" fill="#ff9054"/>
+  <rect x="21" y="33" width="22" height="27" rx="4" fill="url(#podium-gold)"/>
+  <path d="M8 47c1-4 8-3 7 1q0 2-7 6h7m34-6q7-2 6 2l-3 1q5 0 3 3-2 2-6 1" fill="none" stroke-width="2.6"/>
+  <path d="m29 44 4-3v12" fill="none" stroke-width="4.5"/>
+</svg>`;
 
 const replayIcon = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4V10H10M4 10A8 8 0 1 1 6 18"/></svg>';
 const homeIcon = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M1 11 12 1 23 11H20V22H14V14H10V22H4V11Z"/></svg>';
 const debugIcon = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6" y="5" width="12" height="16" rx="6"/><path d="M8 2l2 3m6-3-2 3M6 10h12m-6 0v10M3 6l3 3m12 0 3-3M2 13h4m12 0h4M3 20l3-3m12 0 3 3"/></svg>';
+
+// The label stays live on both platforms, including during loading.
+const playFace = `<svg class="play-face" viewBox="0 0 216 72" aria-hidden="true">
+  <defs>
+    <linearGradient id="play-gel" x2="0" y2="1">
+      <stop stop-color="#f4ffae"/><stop offset=".4" stop-color="#c5fa45"/><stop offset="1" stop-color="#92ed1a"/>
+    </linearGradient>
+  </defs>
+  <rect x="3" y="3" width="210" height="66" rx="29" fill="#55b11e" stroke="#2d104c" stroke-width="5"/>
+  <rect x="5.5" y="5.5" width="205" height="54" rx="26" fill="url(#play-gel)"/>
+  <path d="M6 30Q14 52 33 52H183Q204 52 210 30Q210 59.5 183 59.5H33Q6 59.5 6 30Z" fill="#64d600" opacity=".42"/>
+  <path d="M16 20Q22 11 34 11H181Q194 11 200 20Q193 15 181 15H34Q23 15 16 20Z" fill="white" opacity=".24"/>
+  <path d="M15 23Q18 16 27 14M34 13h3" fill="none" stroke="#fff" stroke-width="4.2" stroke-linecap="round"/>
+  <ellipse cx="196" cy="41" rx="4.8" ry="6" fill="#fff" opacity=".35" transform="rotate(36 196 41)"/>
+  <circle cx="185" cy="48" r="2.1" fill="#fff" opacity=".55"/>
+</svg>`;
+const playSymbol = `<svg class="play-symbol" viewBox="0 0 32 32" aria-hidden="true">
+  <path d="M5 6Q5 1 10 3.5L27 13Q31 16 27 19L10 28.5Q5 31 5 26Z" fill="#fffef6" stroke="#2d104c" stroke-width="3.2" stroke-linejoin="round"/>
+</svg>`;
 
 // Shared by all dialogs. Keep the title and controls above the artwork.
 const bubbles = '<span class="wash-bubbles" aria-hidden="true">' + '<i></i>'.repeat(6) + '</span>';
@@ -102,7 +162,8 @@ const panelArt = `
 export const markup = `
   <div class="shell">
     <section id="home" aria-label="Rug Wash home">
-      <button id="settings" aria-label="Settings">${gear}</button>
+      <button id="settings" class="home-side" aria-label="Settings" aria-haspopup="dialog" aria-controls="settings-modal">${gear}</button>
+      <button id="home-rank" class="home-side" aria-label="Leaderboard" aria-haspopup="dialog" aria-controls="rank-modal">${leaderboardIcon}</button>
       <div id="home-score">${cup}<span>0</span></div>
       <div class="showcase">
         <div class="hero-rug" id="sample-rug" aria-hidden="true">
@@ -132,10 +193,9 @@ export const markup = `
       </div>
       <div class="home-bottom">
         <button id="play" disabled>
-          <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 5Q6 1 10 3L28 14Q31 16 28 18L10 29Q6 31 6 27Z" fill="#fffef3" stroke="#b96b0b" stroke-width="2" stroke-linejoin="round"/></svg>
+          ${playFace}${playSymbol}
           <span id="play-label">Loading…</span>
         </button>
-
       </div>
     </section>
     <button id="debug-toggle" class="icon-btn" aria-label="Debug" disabled>${debugIcon}</button>
@@ -1111,8 +1171,9 @@ body:has(> #rug-wash) { background:#000 !important; overflow:hidden; }
   display:flex; flex-direction:column; align-items:center; overflow:hidden; overflow:clip;
   --home-w: calc(var(--view-width, 100vw) - var(--safe-left) - var(--safe-right));
   --home-h: calc(var(--view-height, 100vh) - var(--safe-top) - var(--safe-bottom));
-  --gear-size:max(44px,min(var(--home-w) * .14, var(--home-h) * .079));
-  --home-row:calc(var(--safe-top) + max(var(--home-h) * .068, var(--gear-size) * .5 + 8px));
+  --side-size:max(44px,min(var(--home-w) * .14, var(--home-h) * .079));
+  --side-inset:min(var(--home-w) * .04, var(--home-h) * .045);
+  --home-row:calc(var(--safe-top) + max(var(--home-h) * .068, var(--side-size) * .5 + 8px));
   font-size:max(12px,min(var(--home-w) / 24, var(--home-h) / 43));
   padding:calc(var(--safe-top) + 1em) var(--safe-right) calc(var(--safe-bottom) + 1.75em) var(--safe-left);
   background:#5321a4;
@@ -1165,13 +1226,14 @@ body:has(> #rug-wash) { background:#000 !important; overflow:hidden; }
   pointer-events:none;
 }
 #home-score .cup { width:1.52em; height:1.52em; }
-#settings {
-  position:absolute; top:var(--home-row); translate:0 -50%;
-  left:calc(var(--safe-left) + min(var(--home-w) * .04, var(--home-h) * .045)); z-index:2;
-  width:var(--gear-size); aspect-ratio:1; padding:0; border:0; background:transparent; font-size:inherit;
-  display:grid; place-items:center; filter:drop-shadow(0 .18em 0 #08476388) drop-shadow(0 .25em .25em #07556b33);
+.home-side {
+  position:absolute; top:calc(var(--safe-top) + var(--home-h) * .5); translate:0 -50%; z-index:2;
+  width:var(--side-size); aspect-ratio:1; padding:0; border:0; background:transparent; font-size:inherit;
+  display:grid; place-items:center; filter:drop-shadow(0 .16em 0 #28074d99) drop-shadow(0 .25em .25em #25044955);
 }
-#settings svg { width:100%; height:100%; }
+#settings { left:calc(var(--safe-left) + var(--side-inset)); }
+#home-rank { right:calc(var(--safe-right) + var(--side-inset)); }
+.home-side svg { width:100%; height:100%; }
 .showcase {
   flex:1; width:min(100%,34em); position:relative; min-height:0;
   display:grid; place-items:center; container-type:size;
@@ -1232,24 +1294,21 @@ body:has(> #rug-wash) { background:#000 !important; overflow:hidden; }
 .hero-rug i:nth-of-type(3) { top:10%; left:23%; font-size:10cqh; }
 @keyframes spin { to { transform:rotate(360deg); } }
 .home-bottom {
-  flex:none; z-index:2; width:min(52%,15em);
-  margin-bottom:2.8em;
-}
-.home-bottom button {
-  display:flex; align-items:center; justify-content:center; gap:.45em;
-  width:100%; min-height:44px; height:2.85em; padding:0;
-  font-size:1.28em; font-weight:900; line-height:1;
-  border:.12em solid white; border-radius:1em;
-  box-shadow:0 .19em var(--edge),0 .31em #200a49;
+  flex:none; z-index:2; width:min(50%,12em); margin-bottom:2.55em;
 }
 #play {
-  --edge:#db7212; border-color:#fff9cd;
-  background:linear-gradient(#ffe879,#ffb627); color:#733d10;
-  text-shadow:0 .06em #fff8;
+  position:relative; isolation:isolate;
+  display:flex; align-items:center; justify-content:center; gap:.25em;
+  width:100%; aspect-ratio:3; min-height:44px; padding:0 0 2.5%;
+  border:0; border-radius:2em; background:transparent;
+  font-size:1.43em; font-weight:900; line-height:1; letter-spacing:-.025em; white-space:nowrap;
+  color:#2d104c; text-shadow:0 .05em #ffffff77;
+  filter:drop-shadow(0 .13em 0 #2b084d77) drop-shadow(0 .22em .25em #31095c4d);
 }
-#play svg { width:1.15em; height:1.15em; }
+#play .play-face { position:absolute; inset:0; z-index:-1; width:100%; height:100%; }
+#play .play-symbol { width:1.17em; height:1.17em; }
 #play:disabled { opacity:.8; }
-#play:disabled svg { display:none; }
+#play:disabled .play-symbol { display:none; }
 
 #session-note { position:absolute; bottom:var(--safe-bottom); left:var(--safe-left); max-width:calc(100% - var(--safe-left) - var(--safe-right)); z-index:12; text-align:center; width:100%; font-size:11px; background:#ffecba; }
 @container game (max-height:430px) {

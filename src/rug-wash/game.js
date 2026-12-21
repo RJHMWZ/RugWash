@@ -56,6 +56,7 @@ export function startRugWash(hud, surface, publish, signal) {
 
   const modalEl = find('complete-modal');
   const ranks = find('rank-modal');
+  const rankAction = find('rank-continue');
   const board = (hud.createLeaderboard || createLeaderboard)(find,listen,signal,(event,tick) => {
     if (previewMode) return;
     if (event === 'launch') Audio.playRankLaunch();
@@ -1429,6 +1430,7 @@ export function startRugWash(hud, surface, publish, signal) {
     btnNextRug.textContent = nextLevel() ? 'Next Level' : 'All orders';
     updateHud();
     if (previewMode === 'complete') return dialogs.open(modalEl);
+    rankAction.textContent = 'Continue';
     dialogs.open(ranks);
     board.show(before,profile.totalScore,reduceMotion.matches);
     if (!previewMode) {
@@ -1437,14 +1439,33 @@ export function startRugWash(hud, surface, publish, signal) {
     }
   }
 
-  function continueToVictory() {
+  listen(find('home-rank'),'click',() => {
+    if (home.hidden || !ranks.hidden) return;
+    Audio.playUI();
+    hud.querySelector('.shell').inert = true;
+    rankAction.textContent = 'Close';
+    dialogs.open(ranks);
+    // Show the settled standings without replaying the reward or its effects.
+    board.show(profile.totalScore - profile.lastAward,profile.totalScore,true);
+    rankAction.focus({preventScroll:true});
+  });
+
+  function closeLeaderboard() {
+    if (!home.hidden) {
+      dialogs.close(ranks,() => {
+        board.cancel();
+        hud.querySelector('.shell').inert = false;
+        find('home-rank').focus({preventScroll:true});
+      });
+      return;
+    }
     board.cancel();
     dialogs.close(ranks,() => {
       dialogs.open(modalEl);
       if (reduceMotion.matches && !previewMode) Audio.playClean();
     });
   }
-  listen(find('rank-continue'),'click',continueToVictory);
+  listen(rankAction,'click',closeLeaderboard);
   listen(ranks,'pointerdown',stopPilot);
 
   // Follow the actual star delays and reveal, including interrupted transitions.
@@ -3851,7 +3872,7 @@ export function startRugWash(hud, surface, publish, signal) {
       if (pilot && !ranks.hidden && !ranks.hasAttribute('data-closing') &&
           (pilot.result += dt) >= 2.9) {
         pilot.result = 0;
-        continueToVictory();
+        closeLeaderboard();
       }
       if (pilot && !modalEl.hidden && !modalEl.hasAttribute('data-closing') &&
           (pilot.result += dt * autoPlaySpeed) >= 2.8) {

@@ -137,13 +137,34 @@ function score(id,x,y,s) {
   image('cup',x-s*1.56,y,s*1.35);
   label(value,x+s*.68,y,s,'#ffeb42',s*2.85);
 }
+function playButton(x,y,s) {
+  const title=text('play-label')||'Loading…';
+  hit('play',x,y,205*s,61*s);
+  if(pointer?.key?.id==='play')y+=3*s;
+  if(Assets.get('playFace'))image('playFace',x,y,195*s,65*s);
+  else rect(x-95*s,y-30*s,190*s,60*s,26*s,'#c5fa45','#2d104c',4*s);
+  y-=3*s;
+  const icon=!node('play').disabled && Assets.get('playSymbol');
+  const max=(icon?120:152)*s;
+  if(icon){
+    // Keep the triangle and label centered together as level numbers grow.
+    g.font='bold '+Math.round(23*s)+'px sans-serif';
+    const width=Math.min(max,g.measureText(title).width);
+    image('playSymbol',x-(width+5*s)/2,y,27*s);
+    x+=(27+5)*s/2;
+  }
+  label(title,x,y,23*s,'#2d104c',max);
+}
 function home(t) {
   const s=unit,cx=(w+left-right)/2,free=h-top-bottom;
   const bg=Assets.get('homeFloor');
   if(bg)g.drawImage(bg,0,0,w,h);
   const barY=top+39*s;
-  image('gear',left+42*s,barY,51*s);
-  hit('settings',left+42*s,barY,60*s,60*s);
+  const sideY=top+free/2;
+  for(const [id,icon,x] of [['settings','gear',left+42*s],['home-rank','leaderboard',w-right-42*s]]){
+    image(icon,x,sideY,(pointer?.key?.id===id?47:54)*s);
+    hit(id,x,sideY,60*s,60*s);
+  }
   rect(cx-74*s,barY-22*s,148*s,44*s,22*s,gradient(barY-22*s,44*s,'#8129ce','#2f0756'),'#ecc3ff',2*s);
   score('home-score',cx,barY,22*s);
   g.save();
@@ -167,7 +188,7 @@ function home(t) {
     g.translate(x,d*.5);if(!still)g.rotate(t*.006);image('scrubberBody',0,0,.39*d);
     g.restore();
   }
-  button('play',text('play-label')||'Loading…',cx,top+free*.87,205*s,61*s,true);
+  playButton(cx,top+free*.87,s);
 }
 function gameBar(t) {
   const s=unit,cx=(w+left-right)/2,cy=top+header/2;
@@ -218,7 +239,8 @@ function rankPanel(age,action) {
   const {rank,score,lift,bounce}=f;
   rect(-160,56,320,94,0,gradient(56,94,'#48178e','#8b25d3'));
   const showChange=ladder.climb>0 && f.t===1;
-  label('+'+fmt(f.points)+' PTS',showChange?-78:0,74,18,'#ffeb68',136);
+  const points=visible('home') && !f.points ? fmt(score) : '+'+fmt(f.points);
+  label(points+' PTS',showChange?-78:0,74,18,'#ffeb68',136);
   if(showChange){
     rect(-3,61,146,26,13,'#300750','#9652cb');
     label('#'+ladder.start,29,74,15,'#ead6ff',54);
@@ -285,7 +307,7 @@ function rankPanel(age,action) {
     drawPromotion(g,f,ladder.start,ladder.end,300,100,42);
     g.restore();
   }
-  action('rank-continue','Continue',420,true);
+  action('rank-continue',text('rank-continue'),420,true);
 }
 function victory(age,action,panel) {
   const stars=node('result-stars').children;

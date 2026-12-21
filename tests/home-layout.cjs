@@ -42,7 +42,7 @@ async function checkHome(page, width, height, top = 0, bottom = 0, left = 0, rig
   await page.waitForTimeout(200);
   const data = await page.evaluate(() => {
     const box = selector => document.querySelector(selector).getBoundingClientRect().toJSON();
-    const buttons = ['#play', '#settings'].map(box);
+    const buttons = ['#play', '#settings', '#home-rank'].map(box);
     const wrapped = ['#play-label'].filter(selector => {
       const range = document.createRange();
       range.selectNodeContents(document.querySelector(selector).firstChild);
@@ -50,7 +50,7 @@ async function checkHome(page, width, height, top = 0, bottom = 0, left = 0, rig
     });
     return { buttons, wrapped, score:box('#home-score'), icons:document.querySelector('#settings').textContent, logo:box('.logo'), rug:box('.hero-rug') };
   });
-  const [play, settings] = data.buttons;
+  const [play, settings, rank] = data.buttons;
   const label = width + 'x' + height;
   assert.deepEqual(data.wrapped, [], label);
   for (const b of data.buttons) {
@@ -64,7 +64,11 @@ async function checkHome(page, width, height, top = 0, bottom = 0, left = 0, rig
   assert.match(await page.textContent('#play-label'), /^Level \d+$/);
   assert.ok(data.logo.bottom < data.rug.top, label);
   assert.ok(settings.left >= left + 12*scale, label);
-  assert.ok(Math.abs(settings.top + settings.height/2 - data.score.top - data.score.height/2) < 1, label);
+  for (const button of [settings,rank]) {
+    assert.ok(Math.abs(button.top + button.height/2 - (height+top-bottom)/2) < 1, label);
+  }
+  assert.ok(Math.abs(settings.left-left - (width-right-rank.right)) < 1, label);
+  assert.ok(settings.right < data.rug.left && rank.left > data.rug.right, label);
   assert.ok(settings.width >= Math.min((width-left-right)*.135,(height-top-bottom)*.075), label);
   assert.ok(settings.right <= data.logo.left + data.logo.width * .16, label);
   assert.ok(data.rug.bottom < play.top && play.width <= gameWidth * .55, label);
@@ -226,6 +230,8 @@ async function checkDialogs(page, [width,height,top=0,bottom=0,left=0,right=0]) 
   }, {top,bottom:height-bottom,left,right:width-right});
   await check('fail');
   assert.deepEqual(await buttonIds('fail'), ['revive','retry']);
+  // Stop the continuous pulse so Playwright can wait for a stable click target.
+  await page.addStyleTag({content:'#revive { animation-play-state: paused !important; }'});
   await page.click('#revive');
   await page.locator('#fail-modal').waitFor({state:'hidden'});
   assert.equal(await page.textContent('#moves-left'), '5');
@@ -247,6 +253,8 @@ async function checkDialogs(page, [width,height,top=0,bottom=0,left=0,right=0]) 
     });
     await page.goto('http://preview.local/');
     await page.waitForSelector('#play:enabled');
+    // The splash fade can delay the first home animation frames.
+    await page.waitForSelector('#splash',{state:'hidden'});
     const rug = page.locator('#sample-rug');
     assert.equal(await rug.evaluate(el => getComputedStyle(el).pointerEvents),'none');
     const suds = page.locator('#suds');
@@ -314,7 +322,17 @@ async function checkDialogs(page, [width,height,top=0,bottom=0,left=0,right=0]) 
     const screens = [[1080,1920], [393,852,95,34], [320,568,40,20], [768,1024,24,20],
       [852,393,0,21,59,59], [568,320,0,21,30,30]];
     for (const screen of screens) await checkHome(page, ...screen);
-    assert.equal(await page.locator('#home button').count(), 2);
+    assert.equal(await page.locator('#home button').count(), 3);
+    await page.click('#home-rank');
+    await page.waitForSelector('#rank-modal:not([hidden])');
+    assert.ok(await page.isVisible('#rank-continue:focus'));
+    assert.equal(await page.textContent('#rank-continue'),'Close');
+    assert.equal(await page.textContent('#rank-points'),'0 PTS');
+    assert.equal(await page.textContent('.my-rank b'),'#1000');
+    await page.click('#rank-continue');
+    await page.waitForSelector('#rank-modal[hidden]',{state:'attached'});
+    assert.ok(await page.isVisible('#home-rank:focus'));
+    assert.ok(await page.isHidden('#complete-modal'));
     assert.equal(await page.locator('#stock,#stars,.home-tray,#daily,#orders').count(), 0);
     await page.click('#settings');
     const sound = page.locator('#home-sound');
@@ -430,6 +448,8 @@ async function checkDialogs(page, [width,height,top=0,bottom=0,left=0,right=0]) 
     await page.click('#debug-game');
     for (const stars of [1,2,3]) {
       await page.click('#debug-win'+stars);
+      await page.waitForSelector('#rank-continue:visible');
+      assert.equal(await page.textContent('#rank-continue'),'Continue');
       await page.click('#rank-continue');
       await page.waitForSelector('#complete-modal:not([hidden])');
       assert.equal(await page.locator('#result-stars .earned').count(),stars);
@@ -610,6 +630,21 @@ async function checkDialogs(page, [width,height,top=0,bottom=0,left=0,right=0]) 
 
     await page.click('#rank-continue');
     await page.click('#result-home');
+    await page.waitForSelector('#home:visible');
+    // The debug win is simulated. Load a real standings snapshot for the lobby.
+    await page.evaluate(() => localStorage.setItem('rugwash_profile_v3',JSON.stringify({totalScore:540,lastAward:270})));
+    await page.reload();
+    await page.waitForSelector('#play:enabled');
+    const standingsSave = await saved();
+    await page.click('#home-rank');
+    await page.waitForSelector('#rank-modal:visible');
+    assert.equal(await page.textContent('#rank-points'),'+270 PTS');
+    assert.equal(await page.textContent('#rank-gain'),'46');
+    assert.equal(await page.textContent('.my-rank b'),'#904');
+    await page.click('#rank-continue');
+    await page.waitForSelector('#rank-modal[hidden]',{state:'attached'});
+    assert.ok(await page.isHidden('#complete-modal'));
+    assert.equal(await saved(),standingsSave);
     await page.evaluate(() => localStorage.setItem('rugwash_done_v2','["persian"]'));
     await page.click('#debug-toggle');
     const oldSave = await saved();

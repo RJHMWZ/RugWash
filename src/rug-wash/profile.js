@@ -53,7 +53,7 @@ export function dayNumber(now = new Date()) {
 }
 
 function defaultProfile() {
-  return { totalScore:0, run:null, currentOrder:null, unlockedThrough:0, records: {}, boosts: 0, hints: 0, rotations: 0, refreshes: 0, undos: 0, muted: false, vibration: true, day: -1, gift: -1 };
+  return { totalScore:0, lastAward:0, run:null, currentOrder:null, unlockedThrough:0, records: {}, boosts: 0, hints: 0, rotations: 0, refreshes: 0, undos: 0, muted: false, vibration: true, day: -1, gift: -1 };
 }
 
 export function resetProfile(storage, profile) {
@@ -92,6 +92,7 @@ export function readProfile(storage) {
       profile.unlockedThrough = Math.max(levels.indexOf(saved.currentOrder)+1, Math.min(levels.length,highest));
     }
     profile.totalScore = uint(saved.totalScore) ? saved.totalScore : legacyScore(profile.records);
+    if (uint(saved.lastAward) && saved.lastAward <= profile.totalScore) profile.lastAward = saved.lastAward;
     if (validRun(saved.run, profile)) {
       profile.run = saved.run;
       // A checkpoint from a longer version may already satisfy the shorter goal.
@@ -175,7 +176,8 @@ export function finishOrder(profile, state) {
   profile.run = null;
   const previous = profile.records[id];
   const stars = 1 + Number(state.boostsUsed === 0) + Number(state.moveCount <= Engine.PRESETS[id].par);
-  profile.totalScore += victoryPoints(id, stars, state.moveCount);
+  profile.lastAward = victoryPoints(id, stars, state.moveCount);
+  profile.totalScore += profile.lastAward;
   profile.records[id] = {
     stars: Math.max(previous?.stars || 0, stars),
     best: Math.min(previous?.best || Infinity, state.moveCount)

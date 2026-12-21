@@ -159,9 +159,13 @@ async function test(){
    }),[true,false,false,true]);
    await tap(42,40);
    assert.equal(await p.evaluate(()=>driver.labels.has('Settings')),false);
-   await tap(336,22);await until('Settings');
+   await tap(336,195);await until('Settings');
    await rotate(false);await tap(338,345);
-   await tap(42,79);await until('Settings');await shot('settings');await tap(338,345);
+   await tap(42,432);await until('Settings');await shot('settings');await tap(338,345);
+   await tap(348,432);await until('Leaderboard');await until('0 PTS');await until('Close');await shot('home-rank');
+   await tap(195,638);
+   assert.equal(await p.evaluate(()=>driver.labels.has('Level clear!')),false);
+   await p.evaluate(()=>driver.labels.clear());
    assert.deepEqual(await p.evaluate(()=>driver.ready),[]);
    await tap(195,722);await wait(500);await shot('board');
    console.log('start',await p.evaluate(()=>Array.from(driver.labels).slice(-12)));
@@ -195,7 +199,7 @@ async function test(){
      await wait(210);
    }
    await event('TouchEnd',358,600);
-   await until('Leaderboard');await wait(2100);await shot('rank');
+   await until('Leaderboard');await until('Continue');await wait(2100);await shot('rank');
    await tap(195,638);await until('Level clear!');await checkPulse('Next Level','Home','win');
    await tap(195,595);await wait(2100);
    const clips=await p.evaluate(()=>driver.clips);
